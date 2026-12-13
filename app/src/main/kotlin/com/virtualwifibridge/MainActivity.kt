@@ -57,6 +57,8 @@ private val TornMuted = Color(0xFF607080)
 private val TornWhite = Color(0xFFFFFFFF)
 private val TornCanvas = Color(0xFFF4F9FD)
 
+data class NetworkMemberUi(val deviceId: String, val display: String)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -126,7 +128,7 @@ private fun TornHome() {
     var networkCredentials by remember { mutableStateOf<StoredNetworkCredentials?>(null) }
     var networkStatus by remember { mutableStateOf("لم تنشئ شبكة بعد.") }
     var networkIp by remember { mutableStateOf("") }
-    var networkMembers by remember { mutableStateOf(emptyList<String>()) }
+    var networkMembers by remember { mutableStateOf(emptyList<NetworkMemberUi>()) }
     var pendingRequests by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
     var networkBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -148,7 +150,7 @@ private fun TornHome() {
             networkMembers = if (members == null) emptyList() else
                 (0 until members.length()).map { index ->
                     val item = members.getJSONObject(index)
-                    "${item.optString("deviceName")} — ${item.optString("ipAddress")}"
+                    NetworkMemberUi(item.optString("deviceId"), "${item.optString("deviceName")} — ${item.optString("ipAddress")}")
                 }
             val pending = data.optJSONArray("pendingRequests")
             pendingRequests = if (pending == null) emptyList() else
@@ -353,10 +355,66 @@ private fun TornHome() {
                     ) {
                         Text(if (networkBusy) "جارٍ التحديث..." else "تحديث حالة الشبكة")
                     }
+                    if (networkCredentials?.isOwner == true) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    networkBusy = true
+                                    try {
+                                        val result = withContext(Dispatchers.IO) {
+                                            networkApi.rotateInvite(networkCredentials!!)
+                                        }
+                                        val updated = networkCredentials!!.copy(inviteCode = result.getString("inviteCode"))
+                                        withContext(Dispatchers.IO) { identityStore.saveNetworkCredentials(updated) }
+                                        networkCredentials = updated
+                                        networkStatus = "تم إصدار رمز دعوة جديد وإبطال الرمز السابق."
+                                    } catch (error: Exception) {
+                                        networkStatus = error.message ?: "تعذر تجديد رمز الدعوة."
+                                    } finally {
+                                        networkBusy = false
+                                    }
+                                }
+                            },
+                            enabled = !networkBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("تجديد رمز الدعوة")
+                        }
+                    }
                     if (networkMembers.isNotEmpty()) {
                         Text("أجهزة الشبكة", color = TornBlueDark, fontWeight = FontWeight.Bold)
                         networkMembers.forEach { member ->
-                            Text("• $member", color = TornInk, fontSize = 13.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(member.display, modifier = Modifier.weight(1f), color = TornInk, fontSize = 13.sp)
+                                if (member.deviceId != "owner" && networkCredentials?.isOwner == true) {
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                networkBusy = true
+                                                try {
+                                                    withContext(Dispatchers.IO) {
+                                                        networkApi.removeMember(networkCredentials!!, member.deviceId)
+                                                    }
+                                                    refreshNetworkState(networkCredentials!!)
+                                                    networkStatus = "تم سحب صلاحية الجهاز من الشبكة."
+                                                } catch (error: Exception) {
+                                                    networkStatus = error.message ?: "تعذر إزالة الجهاز."
+                                                } finally {
+                                                    networkBusy = false
+                                                }
+                                            }
+                                        },
+                                        enabled = !networkBusy
+                                    ) {
+                                        Text("إزالة")
+                                    }
+                                }
+                            }
                         }
                     }
                     if (pendingRequests.isNotEmpty()) {
