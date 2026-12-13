@@ -929,7 +929,7 @@ private fun TornHome() {
                                     fileServer = null
                                     transferStatus = "تم إيقاف استقبال الملفات."
                                 } else {
-                                    val server = FileTransferServer(context)
+                                    val server = FileTransferServer(context, networkIp)
                                     server.start(object : FileTransferServer.Listener {
                                         override fun onStatus(message: String) {
                                             scope.launch { transferStatus = message }
