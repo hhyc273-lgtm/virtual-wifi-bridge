@@ -131,6 +131,8 @@ private fun TornHome() {
     var networkMembers by remember { mutableStateOf(emptyList<NetworkMemberUi>()) }
     var pendingRequests by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
     var networkBusy by remember { mutableStateOf(false) }
+    var stunBusy by remember { mutableStateOf(false) }
+    var stunStatus by remember { mutableStateOf("لم يتم فحص مسار UDP بعد.") }
     val context = LocalContext.current
     val identityStore = remember(context) { DeviceIdentityStore(context) }
     val networkApi = remember { NetworkApi() }
@@ -472,6 +474,44 @@ private fun TornHome() {
                 }
                 Text(
                     "إدارة الشبكة والدعوات متصلة بالخادم. تخصيص عنوان IP إداري فقط؛ تمرير البيانات عبر VPN لم يُفعّل بعد.",
+                    color = TornMuted,
+                    fontSize = 11.sp
+                )
+            }
+
+            TornCard {
+                Text("اكتشاف اتصال UDP", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(
+                    "يفحص هذا الاختبار عنوان الاتصال العام الذي يراه خادم STUN. هذه خطوة تشخيصية فقط وليست اتصال VPN.",
+                    color = TornMuted,
+                    fontSize = 12.sp
+                )
+                Text(stunStatus, color = TornInk, fontSize = 13.sp)
+                Button(
+                    onClick = {
+                        scope.launch {
+                            stunBusy = true
+                            stunStatus = "جارٍ فحص اتصال UDP..."
+                            try {
+                                val candidate = withContext(Dispatchers.IO) {
+                                    StunClient.discoverServerReflexiveCandidate()
+                                }
+                                stunStatus = "تم اكتشاف عنوان UDP العام: $candidate"
+                            } catch (error: Exception) {
+                                stunStatus = error.message ?: "تعذر اكتشاف عنوان UDP. قد تمنع الشبكة هذا النوع من الاتصال."
+                            } finally {
+                                stunBusy = false
+                            }
+                        }
+                    },
+                    enabled = !stunBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text(if (stunBusy) "جارٍ الفحص..." else "فحص اتصال UDP")
+                }
+                Text(
+                    "لا يثبت هذا الاختبار إمكانية تجاوز NAT، ولا ينشئ اتصالاً بين جهازين.",
                     color = TornMuted,
                     fontSize = 11.sp
                 )
