@@ -108,6 +108,11 @@ export default {
       const body = await readJson(request);
       const code = typeof body?.code === "string" ? body.code.trim() : "";
       if (!/^\\d{8}$/.test(code)) return json({ error: "invalid_or_expired_code" }, 404);
+      const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+      const rateKey = await sha256Hex(ip);
+      const rateStub = env.SESSIONS.getByName(`pair-rate-${rateKey}`);
+      const rateResponse = await rateStub.fetch("https://pair.internal/rate-limit", { method: "POST" });
+      if (rateResponse.status === 429) return json({ error: "too_many_code_attempts" }, 429);
       const codeHash = await sha256Hex(code);
       const pairStub = env.SESSIONS.getByName(`pair-${codeHash}`);
       const claimed = await pairStub.fetch("https://pair.internal/pair-claim", {
@@ -224,6 +229,19 @@ export class TransferSession extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === "/rate-limit" && request.method === "POST") {
+      const now = Date.now();
+      const allowed = await this.ctx.storage.transaction(async txn => {
+        const state = await txn.get<{ windowStartedAt: number; count: number }>("rate");
+        const current = !state || now - state.windowStartedAt >= 10 * 60 * 1000
+          ? { windowStartedAt: now, count: 0 } : state;
+        current.count += 1;
+        await txn.put("rate", current);
+        return current.count <= 10;
+      });
+      return new Response(allowed ? "ok" : "rate_limited", { status: allowed ? 200 : 429 });
+    }
 
     if (url.pathname === "/pair-create" && request.method === "POST") {
       const body = await request.json() as { codeHash?: string; sessionId?: string; expiresAt?: number };
