@@ -315,9 +315,11 @@ export class TransferSession extends DurableObject<Env> {
       return new Response("unauthorized", { status: 401 });
     }
 
-    const stored = await this.ctx.storage.get<{ tokenHash: string; expiresAt: number }>("session");
+    const stored = await this.ctx.storage.get<{ tokenHash: string; senderTokenHash?: string; expiresAt: number }>("session");
+    const expectedTokenHash = role === "sender" && stored?.senderTokenHash
+      ? stored.senderTokenHash : stored?.tokenHash;
     if (!stored || stored.expiresAt <= Date.now() ||
-        !safeEqual(await sha256Hex(token), stored.tokenHash)) {
+        !expectedTokenHash || !safeEqual(await sha256Hex(token), expectedTokenHash)) {
       return new Response("session_invalid_or_expired", { status: 401 });
     }
 
