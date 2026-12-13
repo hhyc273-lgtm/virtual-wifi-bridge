@@ -30,7 +30,6 @@ class NetworkApi {
             body = JSONObject().put("code", code.trim()))
         val sessionJson = JSONObject(response.toString())
             .put("token", response.getString("senderToken"))
-            .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
         return SignalingSession.fromJson(sessionJson)
     }
 
