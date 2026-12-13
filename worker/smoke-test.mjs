@@ -169,6 +169,12 @@ const removedResponse = await fetch(BASE + `/api/networks/${network.networkId}/s
 if (removedResponse.status !== 403) throw new Error("Removed member token should no longer authorize access.");
 
 
+const malformedPairCode = await fetch(BASE + "/api/pairing/claim", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ code: "1234" })
+});
+if (malformedPairCode.status !== 404) throw new Error("Pairing codes must contain exactly eight digits.");
+
 const receiverPair = await call("/api/pairing/receiver", { method: "POST", body: JSON.stringify({}) });
 if (!/^[0-9]{8}$/.test(receiverPair.code || "") ||
     !/^[a-f0-9]{32}$/.test(receiverPair.sessionId || "") ||
@@ -224,5 +230,13 @@ const wrongRoleResult = await new Promise(resolve => {
   wrongRole.addEventListener("close", () => resolve("rejected"), { once: true });
 });
 if (wrongRoleResult !== "rejected") throw new Error("Receiver credentials must not authorize the sender role.");
+const wrongReceiverRole = new WebSocket(receiverPair.websocketUrl.replace("wss://", "ws://") +
+  `?token=${senderPair.senderToken}&role=receiver`);
+const wrongReceiverRoleResult = await new Promise(resolve => {
+  wrongReceiverRole.addEventListener("open", () => resolve("open"), { once: true });
+  wrongReceiverRole.addEventListener("error", () => resolve("rejected"), { once: true });
+  wrongReceiverRole.addEventListener("close", () => resolve("rejected"), { once: true });
+});
+if (wrongReceiverRoleResult !== "rejected") throw new Error("Sender credentials must not authorize the receiver role.");
 
 console.log("TORN Worker smoke test passed: create, invite, join approval, IP allocation, invite rotation and device revocation and one-time pairing.");
