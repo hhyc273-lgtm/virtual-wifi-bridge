@@ -965,7 +965,7 @@ private fun TornHome() {
                                     val stats = withContext(Dispatchers.IO) { vpnController.diagnostics(remotePublicKey) }
                                     val handshakeSeen = stats.latestHandshakeEpochMillis > 0L
                                     require(stats.isRunning && handshakeSeen) {
-                                        "لا توجد مصافحة WireGuard حديثة. شغّل النفق على الجهازين أولاً."
+                                        "لم تُسجل مصافحة WireGuard بعد. شغّل النفق على الجهازين أولاً."
                                     }
                                     val result = withContext(Dispatchers.IO) {
                                         FileTransferClient.send(context.contentResolver, uri, peerIp) { message ->
