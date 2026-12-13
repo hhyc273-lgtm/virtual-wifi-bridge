@@ -27,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -133,10 +134,17 @@ private fun TornHome() {
     var networkBusy by remember { mutableStateOf(false) }
     var stunBusy by remember { mutableStateOf(false) }
     var stunStatus by remember { mutableStateOf("لم يتم فحص مسار UDP بعد.") }
+    var signalingCode by remember { mutableStateOf("") }
+    var signalingStatus by remember { mutableStateOf("لا توجد جلسة اتصال نشطة.") }
+    var signalingClient by remember { mutableStateOf<SignalingClient?>(null) }
     val context = LocalContext.current
     val identityStore = remember(context) { DeviceIdentityStore(context) }
     val networkApi = remember { NetworkApi() }
     val scope = rememberCoroutineScope()
+
+    DisposableEffect(signalingClient) {
+        onDispose { signalingClient?.close() }
+    }
 
     suspend fun refreshNetworkState(credentials: StoredNetworkCredentials) {
         val status = withContext(Dispatchers.IO) { networkApi.getStatus(credentials) }
@@ -474,6 +482,98 @@ private fun TornHome() {
                 }
                 Text(
                     "إدارة الشبكة والدعوات متصلة بالخادم. تخصيص عنوان IP إداري فقط؛ تمرير البيانات عبر VPN لم يُفعّل بعد.",
+                    color = TornMuted,
+                    fontSize = 11.sp
+                )
+            }
+
+            TornCard {
+                Text("ربط جهازين", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(
+                    "أنشئ جلسة مؤقتة على الجهاز الأول، ثم شارك رمزها مع الجهاز الثاني عبر قناة خاصة. الجلسة صالحة لمدة 30 دقيقة.",
+                    color = TornMuted,
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = signalingCode,
+                    onValueChange = { signalingCode = it.take(100) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("رمز جلسة الجهاز الآخر") },
+                    placeholder = { Text("معرّف الجلسة.الرمز السري") },
+                    minLines = 2
+                )
+                Text(signalingStatus, color = TornInk, fontSize = 13.sp)
+                Button(
+                    onClick = {
+                        scope.launch {
+                            signalingStatus = "جارٍ إنشاء جلسة آمنة مؤقتة..."
+                            try {
+                                val response = withContext(Dispatchers.IO) { networkApi.createSignalingSession() }
+                                val session = SignalingSession.fromJson(response)
+                                signalingCode = session.shareCode()
+                                signalingStatus = "تم إنشاء الجلسة. شارك الرمز مع الجهاز الثاني خلال 30 دقيقة."
+                            } catch (error: Exception) {
+                                signalingStatus = error.message ?: "تعذر إنشاء جلسة الإشارة."
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("إنشاء جلسة وربط جهاز آخر") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            try {
+                                val session = SignalingSession.fromShareCode(signalingCode)
+                                signalingClient?.close()
+                                val client = SignalingClient(session, SignalRole.INITIATOR, object : SignalingClient.Listener {
+                                    override fun onConnected() { signalingStatus = "اتصل الجهاز الأول بخادم الإشارة؛ بانتظار الجهاز الثاني." }
+                                    override fun onSignal(type: String, payload: org.json.JSONObject?) { signalingStatus = "وصلت رسالة $type من الجهاز الآخر." }
+                                    override fun onDisconnected(reason: String) { signalingStatus = reason }
+                                })
+                                signalingClient = client
+                                client.connect()
+                                signalingStatus = "جارٍ الاتصال بدور الجهاز الأول..."
+                            } catch (error: Exception) {
+                                signalingStatus = error.message ?: "رمز الجلسة غير صالح."
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("اتصال كجهاز أول") }
+                    Button(
+                        onClick = {
+                            try {
+                                val session = SignalingSession.fromShareCode(signalingCode)
+                                signalingClient?.close()
+                                val client = SignalingClient(session, SignalRole.RESPONDER, object : SignalingClient.Listener {
+                                    override fun onConnected() { signalingStatus = "اتصل الجهاز الثاني بخادم الإشارة." }
+                                    override fun onSignal(type: String, payload: org.json.JSONObject?) { signalingStatus = "وصلت رسالة $type من الجهاز الآخر." }
+                                    override fun onDisconnected(reason: String) { signalingStatus = reason }
+                                })
+                                signalingClient = client
+                                client.connect()
+                                signalingStatus = "جارٍ الاتصال بدور الجهاز الثاني..."
+                            } catch (error: Exception) {
+                                signalingStatus = error.message ?: "رمز الجلسة غير صالح."
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("اتصال كجهاز ثانٍ") }
+                }
+                Button(
+                    onClick = {
+                        val sent = signalingClient?.send("ready") == true
+                        signalingStatus = if (sent) "أُرسلت إشارة اختبار للطرف الآخر." else "اتصل بالجلسة أولاً قبل إرسال الاختبار."
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = signalingClient != null,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
+                ) { Text("إرسال إشارة اختبار") }
+                Text(
+                    "هذه الخطوة تختبر قناة تبادل الرسائل فقط؛ لا تنشئ نفق VPN ولا تنقل ملفات أو حزم IP. لا تشارك رمز الجلسة علناً.",
                     color = TornMuted,
                     fontSize = 11.sp
                 )
