@@ -137,6 +137,11 @@ private fun TornHome() {
     var signalingCode by remember { mutableStateOf("") }
     var signalingStatus by remember { mutableStateOf("لا توجد جلسة اتصال نشطة.") }
     var signalingClient by remember { mutableStateOf<SignalingClient?>(null) }
+    var udpProbe by remember { mutableStateOf<UdpPeerProbe?>(null) }
+    var localUdpCandidate by remember { mutableStateOf<UdpCandidate?>(null) }
+    var remoteUdpCandidate by remember { mutableStateOf<UdpCandidate?>(null) }
+    var udpStatus by remember { mutableStateOf("بانتظار اتصال الجهازين بقناة الإشارة.") }
+    var udpAttemptStarted by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val identityStore = remember(context) { DeviceIdentityStore(context) }
     val networkApi = remember { NetworkApi() }
@@ -144,6 +149,54 @@ private fun TornHome() {
 
     DisposableEffect(signalingClient) {
         onDispose { signalingClient?.close() }
+    }
+    DisposableEffect(udpProbe) {
+        onDispose { udpProbe?.close() }
+    }
+
+    fun startUdpAttemptIfReady(client: SignalingClient) {
+        val probe = udpProbe ?: return
+        val remote = remoteUdpCandidate ?: return
+        if (udpAttemptStarted) return
+        udpAttemptStarted = true
+        udpStatus = "تم تبادل العناوين. جارٍ اختبار اتصال UDP مباشر موثّق..."
+        scope.launch {
+            try {
+                val peer = withContext(Dispatchers.IO) { probe.connectTo(remote) }
+                udpStatus = "نجح تبادل UDP الموثّق مع الطرف الآخر ($peer). هذا ليس نفق VPN بعد."
+                signalingStatus = "قناة الإشارة وUDP تعملان بين الجهازين."
+            } catch (error: Exception) {
+                udpStatus = error.message ?: "فشل اختبار UDP المباشر."
+                udpAttemptStarted = false
+            }
+        }
+    }
+
+    fun beginUdpDiscovery(session: SignalingSession, client: SignalingClient) {
+        udpProbe?.close()
+        udpProbe = null
+        localUdpCandidate = null
+        remoteUdpCandidate = null
+        udpAttemptStarted = false
+        udpStatus = "جارٍ اكتشاف عنوان UDP مع إبقاء المقبس نفسه مفتوحاً..."
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val probe = UdpPeerProbe(session.sessionId, session.token)
+                    try { probe to probe.discoverCandidate() }
+                    catch (error: Exception) { probe.close(); throw error }
+                }
+                udpProbe = result.first
+                localUdpCandidate = result.second
+                val sent = client.send("ice", org.json.JSONObject()
+                    .put("candidate", result.second.toString()).put("protocol", "udp"))
+                udpStatus = if (sent) "تم اكتشاف عنوان UDP وإرساله للطرف الآخر. بانتظار عنوانه..."
+                    else "اكتُشف عنوان UDP لكن تعذر إرساله عبر قناة الإشارة."
+                startUdpAttemptIfReady(client)
+            } catch (error: Exception) {
+                udpStatus = error.message ?: "تعذر اكتشاف عنوان UDP."
+            }
+        }
     }
 
     suspend fun refreshNetworkState(credentials: StoredNetworkCredentials) {
@@ -527,8 +580,28 @@ private fun TornHome() {
                                 val session = SignalingSession.fromShareCode(signalingCode)
                                 signalingClient?.close()
                                 val client = SignalingClient(session, SignalRole.INITIATOR, object : SignalingClient.Listener {
-                                    override fun onConnected() { signalingStatus = "اتصل الجهاز الأول بخادم الإشارة؛ بانتظار الجهاز الثاني." }
-                                    override fun onSignal(type: String, payload: org.json.JSONObject?) { signalingStatus = "وصلت رسالة $type من الجهاز الآخر." }
+                                    override fun onConnected() {
+                                        signalingStatus = "اتصل الجهاز بخادم الإشارة. جارٍ بدء فحص UDP..."
+                                        beginUdpDiscovery(session, signalingClient ?: return)
+                                    }
+                                    override fun onSignal(type: String, payload: org.json.JSONObject?) {
+                                        scope.launch {
+                                            when (type) {
+                                                "ice" -> try {
+                                                    remoteUdpCandidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
+                                                    udpStatus = "وصل عنوان UDP للطرف الآخر. جارٍ تجهيز الاتصال..."
+                                                    signalingStatus = "تم تبادل مرشحي الاتصال."
+                                                    signalingClient?.let { startUdpAttemptIfReady(it) }
+                                                } catch (error: Exception) {
+                                                    udpStatus = error.message ?: "وصل عنوان UDP غير صالح."
+                                                }
+                                                "ready" -> signalingStatus = "وصلت إشارة اختبار من الجهاز الآخر."
+                                                "bye" -> signalingStatus = "أنهى الجهاز الآخر جلسة الاتصال."
+                                                "reject" -> signalingStatus = "رفض الجهاز الآخر محاولة الاتصال."
+                                                else -> signalingStatus = "وصلت رسالة تفاوض $type."
+                                            }
+                                        }
+                                    }
                                     override fun onDisconnected(reason: String) { signalingStatus = reason }
                                 })
                                 signalingClient = client
@@ -547,8 +620,28 @@ private fun TornHome() {
                                 val session = SignalingSession.fromShareCode(signalingCode)
                                 signalingClient?.close()
                                 val client = SignalingClient(session, SignalRole.RESPONDER, object : SignalingClient.Listener {
-                                    override fun onConnected() { signalingStatus = "اتصل الجهاز الثاني بخادم الإشارة." }
-                                    override fun onSignal(type: String, payload: org.json.JSONObject?) { signalingStatus = "وصلت رسالة $type من الجهاز الآخر." }
+                                    override fun onConnected() {
+                                        signalingStatus = "اتصل الجهاز بخادم الإشارة. جارٍ بدء فحص UDP..."
+                                        beginUdpDiscovery(session, signalingClient ?: return)
+                                    }
+                                    override fun onSignal(type: String, payload: org.json.JSONObject?) {
+                                        scope.launch {
+                                            when (type) {
+                                                "ice" -> try {
+                                                    remoteUdpCandidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
+                                                    udpStatus = "وصل عنوان UDP للطرف الآخر. جارٍ تجهيز الاتصال..."
+                                                    signalingStatus = "تم تبادل مرشحي الاتصال."
+                                                    signalingClient?.let { startUdpAttemptIfReady(it) }
+                                                } catch (error: Exception) {
+                                                    udpStatus = error.message ?: "وصل عنوان UDP غير صالح."
+                                                }
+                                                "ready" -> signalingStatus = "وصلت إشارة اختبار من الجهاز الآخر."
+                                                "bye" -> signalingStatus = "أنهى الجهاز الآخر جلسة الاتصال."
+                                                "reject" -> signalingStatus = "رفض الجهاز الآخر محاولة الاتصال."
+                                                else -> signalingStatus = "وصلت رسالة تفاوض $type."
+                                            }
+                                        }
+                                    }
                                     override fun onDisconnected(reason: String) { signalingStatus = reason }
                                 })
                                 signalingClient = client
@@ -580,38 +673,17 @@ private fun TornHome() {
             }
 
             TornCard {
-                Text("اكتشاف اتصال UDP", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("اختبار الاتصال المباشر بين الجهازين", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text(
-                    "يفحص هذا الاختبار عنوان الاتصال العام الذي يراه خادم STUN. هذه خطوة تشخيصية فقط وليست اتصال VPN.",
+                    "بعد اتصال الجهازين بجلسة الإشارة، يحاول التطبيق اكتشاف عنوان UDP العام وتبادلهما، ثم تنفيذ اختبار UDP موثّق باستخدام المقبس نفسه.",
                     color = TornMuted,
                     fontSize = 12.sp
                 )
-                Text(stunStatus, color = TornInk, fontSize = 13.sp)
-                Button(
-                    onClick = {
-                        scope.launch {
-                            stunBusy = true
-                            stunStatus = "جارٍ فحص اتصال UDP..."
-                            try {
-                                val candidate = withContext(Dispatchers.IO) {
-                                    StunClient.discoverServerReflexiveCandidate()
-                                }
-                                stunStatus = "تم اكتشاف عنوان UDP العام: $candidate"
-                            } catch (error: Exception) {
-                                stunStatus = error.message ?: "تعذر اكتشاف عنوان UDP. قد تمنع الشبكة هذا النوع من الاتصال."
-                            } finally {
-                                stunBusy = false
-                            }
-                        }
-                    },
-                    enabled = !stunBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text(if (stunBusy) "جارٍ الفحص..." else "فحص اتصال UDP")
-                }
+                Text("هذا الجهاز: ${localUdpCandidate ?: "لم يُكتشف بعد"}", color = TornInk, fontSize = 12.sp)
+                Text("الجهاز الآخر: ${remoteUdpCandidate ?: "بانتظار المرشح"}", color = TornInk, fontSize = 12.sp)
+                Text(udpStatus, color = TornBlueDark, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    "لا يثبت هذا الاختبار إمكانية تجاوز NAT، ولا ينشئ اتصالاً بين جهازين.",
+                    "نجاح الاختبار يثبت تبادل حزم UDP موثّقة فقط. لا يعني تشغيل WireGuard أو تمرير حزم IP أو نقل الملفات، وقد تفشل المحاولة مع بعض أنواع NAT.",
                     color = TornMuted,
                     fontSize = 11.sp
                 )
