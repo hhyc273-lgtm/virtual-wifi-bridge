@@ -13,6 +13,7 @@
 ## ما لم ينفذ
 - لا يوجد data plane حتى الآن.
 - أضيف عميل STUN أولي على Android لاكتشاف عنوان UDP العام؛ لم يُربط بعد بتبادل المرشحين بين الأجهزة.
+- أضيف عميل جلسات WebSocket على Android لإنشاء جلسة قصيرة العمر والاتصال بدور initiator/responder وإرسال/استقبال رسائل signaling المسموح بها.
 - لا يوجد اتصال مباشر P2P ولا UDP hole punching.
 - لم يتم تشغيل WireGuard userspace مع Android VpnService/TUN.
 - لا يتم تمرير حزم IP بين الأجهزة.
