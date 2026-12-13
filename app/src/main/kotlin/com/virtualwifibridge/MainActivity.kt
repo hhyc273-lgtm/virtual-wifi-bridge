@@ -388,6 +388,26 @@ private fun TornHome() {
                                 ) {
                                     Text("قبول")
                                 }
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            networkBusy = true
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    networkApi.reject(networkCredentials!!, requestId)
+                                                }
+                                                refreshNetworkState(networkCredentials!!)
+                                            } catch (error: Exception) {
+                                                networkStatus = error.message ?: "تعذر رفض الطلب."
+                                            } finally {
+                                                networkBusy = false
+                                            }
+                                        }
+                                    },
+                                    enabled = !networkBusy
+                                ) {
+                                    Text("رفض")
+                                }
                             }
                         }
                     }
@@ -400,9 +420,9 @@ private fun TornHome() {
             }
 
             TornCard {
-                Text("إرسال ملف", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("ملفات الشبكة", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text(
-                    selectedFile ?: "اختر صورة أو فيديو أو مستنداً أو أي ملف من هاتفك.",
+                    selectedFile ?: "اختر ملفاً من هاتفك. النقل الفعلي عبر الشبكة سيُضاف في مرحلة لاحقة.",
                     color = TornMuted,
                     fontSize = 14.sp
                 )
