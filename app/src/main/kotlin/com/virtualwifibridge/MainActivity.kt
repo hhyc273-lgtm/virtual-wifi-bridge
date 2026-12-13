@@ -655,6 +655,24 @@ private fun TornHome() {
                             }
                         }
                     }
+                    Button(
+                        onClick = { homeScreen = "code" },
+                        enabled = selectedFileUris.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
+                    ) { Text("متابعة", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                }
+
+                "code" -> {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { homeScreen = "send" }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))) { Text("رجوع") }
+                        Spacer(Modifier.width(12.dp))
+                        Text("رمز الاستقبال", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Surface(Modifier.fillMaxWidth(), color = Color(0xFF102B40), shape = RoundedCornerShape(20.dp)) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text("أدخل الرمز الذي يظهر على الجهاز الآخر", color = Color(0xFFB5C8D8), fontSize = 14.sp)
                     OutlinedTextField(
                         value = senderCode, onValueChange = { senderCode = it.filter(Char::isDigit).take(8) },
                         modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -678,8 +696,9 @@ private fun TornHome() {
                         modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
                     ) { Text("متابعة وإرسال", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                        }
+                    }
                 }
-
                 "receive" -> {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Button(onClick = { homeScreen = "home" }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))) { Text("رجوع") }
