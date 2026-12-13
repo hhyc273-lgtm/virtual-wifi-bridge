@@ -4,7 +4,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="Virtual Wi-Fi Bridge"
+        android:label="TORN"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
