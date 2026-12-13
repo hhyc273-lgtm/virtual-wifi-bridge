@@ -77,6 +77,22 @@ class FileTransferService : Service() {
                     startSender(uri, remoteIp)
                 }
             }
+            ACTION_SEND_FILES -> {
+                startForegroundCompat("جارٍ تجهيز إرسال الملفات...")
+                val uris = intent.getStringArrayListExtra(EXTRA_FILE_URIS)
+                    ?.mapNotNull { value -> runCatching { Uri.parse(value) }.getOrNull() }
+                    .orEmpty()
+                val remoteIp = intent.getStringExtra(EXTRA_PEER_IP).orEmpty()
+                if (uris.isEmpty() || !isOverlayIp(remoteIp)) {
+                    publishStatus("لم يتم اختيار ملفات صالحة أو أن الجهاز المستقبل غير صالح.")
+                    if (receiver == null) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf(startId)
+                    }
+                } else {
+                    startSenderBatch(uris, remoteIp)
+                }
+            }
 
             else -> {
                 if (receiver == null && !senderActive) {
@@ -114,32 +130,41 @@ class FileTransferService : Service() {
         publishStatus("الاستقبال جاهز في الخلفية. يمكنك تصغير التطبيق.")
     }
 
-    private fun startSender(uri: Uri, remoteIp: String) {
+    private fun startSender(uri: Uri, remoteIp: String) = startSenderBatch(listOf(uri), remoteIp)
+
+    private fun startSenderBatch(uris: List<Uri>, remoteIp: String) {
         if (senderActive) {
-            publishStatus("يوجد إرسال ملف قيد التنفيذ بالفعل.")
+            publishStatus("يوجد إرسال ملفات قيد التنفيذ بالفعل.")
             return
         }
         senderActive = true
         isSenderActive = true
         resetProgress()
-        progressSnapshot = "جارٍ تجهيز الملف للتحقق من بصمته..."
-        publishStatus("جارٍ إرسال الملف في الخلفية...")
+        progressSnapshot = "جارٍ تجهيز ${uris.size} ملف..."
+        publishStatus("جارٍ إرسال ${uris.size} ملف في الخلفية...")
         senderExecutor.execute {
+            var completed = 0
             try {
-                val result = FileTransferClient.send(
-                    resolver = contentResolver,
-                    uri = uri,
-                    remoteIp = remoteIp,
-                    onStatus = { publishStatus(it) },
-                    onProgress = { completedBytes, totalBytes ->
-                        updateProgress("إرسال", completedBytes, totalBytes)
-                        updateNotification(throttle = true)
-                    }
-                )
-                progressSnapshot = "اكتمل الإرسال: 100%"
-                publishStatus(result)
+                uris.forEachIndexed { index, uri ->
+                    publishStatus("إرسال الملف ${index + 1} من ${uris.size}...")
+                    val result = FileTransferClient.send(
+                        resolver = contentResolver,
+                        uri = uri,
+                        remoteIp = remoteIp,
+                        onStatus = { publishStatus(it) },
+                        onProgress = { completedBytes, totalBytes ->
+                            updateProgress("الملف ${index + 1}/${uris.size}", completedBytes, totalBytes)
+                            updateNotification(throttle = true)
+                        }
+                    )
+                    completed++
+                    publishStatus(result)
+                }
+                progressSnapshot = "اكتمل إرسال $completed من ${uris.size} ملفات."
+                publishStatus("اكتمل إرسال جميع الملفات بنجاح.")
             } catch (error: Exception) {
-                publishStatus(error.message ?: "فشل إرسال الملف.")
+                progressSnapshot = "اكتمل $completed من ${uris.size} ملفات."
+                publishStatus(error.message ?: "توقف إرسال الملفات.")
             } finally {
                 senderActive = false
                 isSenderActive = false
@@ -260,9 +285,11 @@ class FileTransferService : Service() {
         const val ACTION_START_RECEIVER = "com.virtualwifibridge.action.START_RECEIVER"
         const val ACTION_STOP_RECEIVER = "com.virtualwifibridge.action.STOP_RECEIVER"
         const val ACTION_SEND_FILE = "com.virtualwifibridge.action.SEND_FILE"
+        const val ACTION_SEND_FILES = "com.virtualwifibridge.action.SEND_FILES"
         const val EXTRA_LOCAL_IP = "local_overlay_ip"
         const val EXTRA_PEER_IP = "peer_overlay_ip"
         const val EXTRA_FILE_URI = "file_uri"
+        const val EXTRA_FILE_URIS = "file_uris"
 
         @Volatile var statusSnapshot: String = "لم يبدأ نقل الملفات بعد."
             internal set
