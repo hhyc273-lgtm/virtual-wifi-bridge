@@ -27,7 +27,7 @@ if (!/^[a-f0-9]{64}$/.test(session.token || "")) throw new Error("Signaling sess
 if (!session.websocketUrl?.startsWith("wss://") || session.expiresInSeconds !== 1800) {
   throw new Error("Signaling session response is incomplete or has an unexpected lifetime.");
 }
-const missingUpgrade = await fetch(session.websocketUrl, { headers: { Authorization: `Bearer ${session.token}` } });
+const missingUpgrade = await fetch(session.websocketUrl.replace(/^wss:\/\//, "http://"), { headers: { Authorization: `Bearer ${session.token}` } });
 if (missingUpgrade.status !== 426) throw new Error("Signaling endpoint should require a WebSocket upgrade.");
 
 const network = await call("/api/networks", {
