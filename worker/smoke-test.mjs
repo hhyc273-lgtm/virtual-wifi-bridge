@@ -200,6 +200,19 @@ async function openPairSocket(token, role) {
 }
 const receiverSocket = await openPairSocket(receiverPair.receiverToken, "receiver");
 const senderSocket = await openPairSocket(senderPair.senderToken, "sender");
+const waitFor = (socket, expectedType) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${expectedType}.`)), 5000);
+  socket.addEventListener("message", event => {
+    const message = JSON.parse(event.data);
+    if (message.type === expectedType) { clearTimeout(timer); resolve(message); }
+  });
+});
+const receiverRequest = waitFor(receiverSocket, "pair-request");
+senderSocket.send(JSON.stringify({ type: "pair-request", payload: { deviceName: "TORN sender" } }));
+if ((await receiverRequest).from !== "sender") throw new Error("Receiver did not receive sender consent request.");
+const senderAccepted = waitFor(senderSocket, "pair-accept");
+receiverSocket.send(JSON.stringify({ type: "pair-accept", payload: {} }));
+if ((await senderAccepted).from !== "receiver") throw new Error("Sender did not receive receiver consent.");
 receiverSocket.close();
 senderSocket.close();
 
