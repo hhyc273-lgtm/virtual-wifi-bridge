@@ -60,7 +60,7 @@ export default {
         headers: {
           "Access-Control-Allow-Origin": "*",
           "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization",
           "Access-Control-Max-Age": "86400"
         }
       });
@@ -113,7 +113,7 @@ export default {
     if (url.pathname === "/api/networks/join" && request.method === "POST") {
       const body = await readJson(request);
       const inviteCode = typeof body?.inviteCode === "string" ? body.inviteCode.trim() : "";
-      const match = inviteCode.match(/^([a-f0-9]{24})\\.([a-f0-9]{32})$/);
+      const match = inviteCode.match(/^([a-f0-9]{24})\.([a-f0-9]{32})$/);
       if (!match || !validPublicKey(body?.publicKey)) return json({ error: "invalid_invite_or_public_key" }, 400);
       const memberToken = randomHex(32);
       const stub = env.SESSIONS.getByName(`network-${match[1]}`);
@@ -126,7 +126,7 @@ export default {
       return json({ networkId: match[1], memberToken, requestId: data.requestId, status: "pending" }, 201);
     }
 
-    const networkMatch = url.pathname.match(/^\\/api\\/networks\\/([a-f0-9]{24})\\/(members|approve|reject|status)$/);
+    const networkMatch = url.pathname.match(/^\/api\/networks\/([a-f0-9]{24})\/(members|approve|reject|status)$/);
     if (networkMatch) {
       const [, networkId, action] = networkMatch;
       const stub = env.SESSIONS.getByName(`network-${networkId}`);
