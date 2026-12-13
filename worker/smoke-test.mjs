@@ -195,17 +195,16 @@ const replay = await fetch(BASE + "/api/pairing/claim", {
 });
 if (replay.status !== 404) throw new Error("A pairing code must not be reusable.");
 
-async function openPairSocket(token, role) {
+async function openPairSocket(token, role, beforeOpen) {
   const socket = new WebSocket(receiverPair.websocketUrl.replace("wss://", "ws://") +
     `?token=${token}&role=${role}`);
+  if (beforeOpen) beforeOpen(socket);
   await new Promise((resolve, reject) => {
     socket.addEventListener("open", resolve, { once: true });
     socket.addEventListener("error", reject, { once: true });
   });
   return socket;
 }
-const receiverSocket = await openPairSocket(receiverPair.receiverToken, "receiver");
-const senderSocket = await openPairSocket(senderPair.senderToken, "sender");
 const waitFor = (socket, expectedType) => new Promise((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${expectedType}.`)), 5000);
   socket.addEventListener("message", event => {
@@ -213,9 +212,15 @@ const waitFor = (socket, expectedType) => new Promise((resolve, reject) => {
     if (message.type === expectedType) { clearTimeout(timer); resolve(message); }
   });
 });
-const receiverRequest = waitFor(receiverSocket, "pair-request");
+// Deliberately connect the sender first and send the request before the receiver
+// WebSocket opens. The Worker must queue and replay the consent request.
+const senderSocket = await openPairSocket(senderPair.senderToken, "sender");
 senderSocket.send(JSON.stringify({ type: "pair-request", payload: { deviceName: "TORN sender" } }));
-if ((await receiverRequest).from !== "sender") throw new Error("Receiver did not receive sender consent request.");
+let receiverRequest;
+const receiverSocket = await openPairSocket(receiverPair.receiverToken, "receiver", socket => {
+  receiverRequest = waitFor(socket, "pair-request");
+});
+if ((await receiverRequest).from !== "sender") throw new Error("Late receiver did not receive the queued sender consent request.");
 const senderAccepted = waitFor(senderSocket, "pair-accept");
 receiverSocket.send(JSON.stringify({ type: "pair-accept", payload: {} }));
 if ((await senderAccepted).from !== "receiver") throw new Error("Sender did not receive receiver consent.");
