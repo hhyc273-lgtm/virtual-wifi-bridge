@@ -128,6 +128,7 @@ private fun TornCard(content: @Composable ColumnScope.() -> Unit) {
 private fun TornHome() {
     var homeScreen by remember { mutableStateOf("home") }
     var senderCode by remember { mutableStateOf("") }
+    var sendStarted by remember { mutableStateOf(false) }
     var joinCode by remember { mutableStateOf("") }
     var selectedFile by remember { mutableStateOf<String?>(null) }
     var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
@@ -327,11 +328,10 @@ private fun TornHome() {
                 val sent = client.send("ice", org.json.JSONObject()
                     .put("candidate", result.second.toString()).put("protocol", "udp"))
                 val localKey = devicePublicKey
-                val credentials = networkCredentials
-                if (localKey != null && credentials != null &&
-                    networkIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$"))) {
+                val activeSessionId = activePairSession?.sessionId ?: session.sessionId
+                if (localKey != null && networkIp.matches(Regex("^10\\.77\\.0\\.[12]$"))) {
                     client.send("ready", org.json.JSONObject()
-                        .put("networkId", credentials.networkId)
+                        .put("networkId", activeSessionId)
                         .put("publicKey", localKey)
                         .put("overlayIp", networkIp))
                 }
@@ -348,35 +348,20 @@ private fun TornHome() {
     suspend fun handleRemoteReady(payload: org.json.JSONObject?) {
         val publicKey = payload?.optString("publicKey").orEmpty()
         val overlayIp = payload?.optString("overlayIp").orEmpty()
-        val remoteNetworkId = payload?.optString("networkId").orEmpty()
-        val credentials = networkCredentials
-        if (credentials == null || remoteNetworkId != credentials.networkId) {
-            signalingStatus = "رفضنا هوية الطرف الآخر لأن الجهازين لا يعلنان الانتماء إلى الشبكة نفسها."
+        val remoteSessionId = payload?.optString("networkId").orEmpty()
+        val session = activePairSession
+        val expectedRemoteIp = if (pairedReceiverSide) "10.77.0.2" else "10.77.0.1"
+        if (session == null || remoteSessionId != session.sessionId) {
+            signalingStatus = "تعذر التحقق من جلسة الجهاز الآخر."
             return
         }
-        if (!publicKey.matches(Regex("^[A-Za-z0-9+/]{43}=$")) ||
-            !overlayIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$")) ||
-            overlayIp == networkIp) {
-            signalingStatus = "بيانات هوية WireGuard أو عنوان الطرف الآخر غير صالحة."
+        if (!publicKey.matches(Regex("^[A-Za-z0-9+/]{43}=$")) || overlayIp != expectedRemoteIp) {
+            signalingStatus = "تعذر التحقق من الجهاز الآخر."
             return
         }
-        try {
-            val roster = withContext(Dispatchers.IO) { networkApi.getPeers(credentials) }
-            val peers = roster.optJSONArray("peers")
-            val registered = peers != null && (0 until peers.length()).any { index ->
-                val peer = peers.getJSONObject(index)
-                peer.optString("publicKey") == publicKey && peer.optString("ipAddress") == overlayIp
-            }
-            if (!registered || roster.optString("networkId") != credentials.networkId) {
-                signalingStatus = "رفضنا المفتاح والعنوان؛ الجهاز غير موجود ضمن أعضاء الشبكة المقبولين."
-                return
-            }
-            remotePublicKey = publicKey
-            remoteOverlayIp = overlayIp
-            signalingStatus = "تم التحقق من هوية WireGuard للطرف الآخر عبر سجل أعضاء الشبكة."
-        } catch (error: Exception) {
-            signalingStatus = error.message ?: "تعذر التحقق من عضوية الطرف الآخر."
-        }
+        remotePublicKey = publicKey
+        remoteOverlayIp = overlayIp
+        signalingStatus = "تم التحقق من الجهاز الآخر."
     }
 
     suspend fun refreshNetworkState(credentials: StoredNetworkCredentials) {
@@ -450,6 +435,7 @@ private fun TornHome() {
         incomingPairRequest = false
         activePairSession = session
         pairedReceiverSide = receiverSide
+        networkIp = if (receiverSide) "10.77.0.1" else "10.77.0.2"
         remoteUdpCandidate = null
         localUdpCandidate = null
         remotePeerEndpoint = null
@@ -570,6 +556,28 @@ private fun TornHome() {
         }
     }
 
+    LaunchedEffect(remoteOverlayIp, vpnStatus, homeScreen, sendStarted) {
+        if (homeScreen == "progress" && !pairedReceiverSide && remoteOverlayIp != null &&
+            vpnController.isRunning() && !sendStarted && selectedFileUris.isNotEmpty()) {
+            sendStarted = true
+            try {
+                val stats = withContext(Dispatchers.IO) { vpnController.diagnostics(remotePublicKey) }
+                require(stats.isRunning && stats.latestHandshakeEpochMillis > 0L)
+                val sendIntent = Intent(context, FileTransferService::class.java).apply {
+                    action = FileTransferService.ACTION_SEND_FILES
+                    putStringArrayListExtra(FileTransferService.EXTRA_FILE_URIS, ArrayList(selectedFileUris.map { it.toString() }))
+                    putExtra(FileTransferService.EXTRA_PEER_IP, remoteOverlayIp)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(sendIntent) else context.startService(sendIntent)
+                transferStatus = "بدأ إرسال الملفات."
+            } catch (_: Exception) {
+                sendStarted = false
+                transferStatus = "تعذر بدء الإرسال. حاول مرة أخرى."
+                pairingStatus = "تعذر بدء الإرسال."
+            }
+        }
+    }
+
     Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF071827)) {
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 28.dp),
@@ -590,7 +598,7 @@ private fun TornHome() {
                         Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             Text("ماذا تريد أن تفعل؟", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             Button(
-                                onClick = { selectedFileUris = emptyList(); selectedFileUri = null; selectedFile = null; senderCode = ""; homeScreen = "send" },
+                                onClick = { selectedFileUris = emptyList(); selectedFileUri = null; selectedFile = null; senderCode = ""; sendStarted = false; homeScreen = "send" },
                                 modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(18.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
                             ) { Text("إرسال", fontSize = 19.sp, fontWeight = FontWeight.Bold) }
@@ -654,7 +662,7 @@ private fun TornHome() {
                                 }
                             }
                         },
-                        enabled = selectedFileUris.isNotEmpty() && senderCode.length == 8 && networkCredentials != null && networkIp.isNotBlank(),
+                        enabled = selectedFileUris.isNotEmpty() && senderCode.length == 8 && devicePublicKey != null,
                         modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
                     ) { Text("متابعة وإرسال", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
@@ -687,7 +695,7 @@ private fun TornHome() {
                                             } catch (_: Exception) { pairingStatus = "تعذر إنشاء رمز الاستقبال. حاول مجدداً." }
                                         }
                                     },
-                                    enabled = networkCredentials != null && networkIp.isNotBlank(),
+                                    enabled = devicePublicKey != null,
                                     modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(16.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
                                 ) { Text("إنشاء رمز استقبال", fontWeight = FontWeight.Bold) }
@@ -741,29 +749,6 @@ private fun TornHome() {
                                 androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xFF8DEBFF), trackColor = Color(0xFF294A60))
                             }
                             Text(transferStatus, color = Color(0xFFB5C8D8), fontSize = 13.sp)
-                            if (!pairedReceiverSide) {
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            try {
-                                                val peerIp = remoteOverlayIp ?: error("peer")
-                                                val stats = withContext(Dispatchers.IO) { vpnController.diagnostics(remotePublicKey) }
-                                                require(stats.isRunning && stats.latestHandshakeEpochMillis > 0L)
-                                                val sendIntent = Intent(context, FileTransferService::class.java).apply {
-                                                    action = FileTransferService.ACTION_SEND_FILES
-                                                    putStringArrayListExtra(FileTransferService.EXTRA_FILE_URIS, ArrayList(selectedFileUris.map { it.toString() }))
-                                                    putExtra(FileTransferService.EXTRA_PEER_IP, peerIp)
-                                                }
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(sendIntent) else context.startService(sendIntent)
-                                                transferStatus = "بدأ إرسال الملفات."
-                                            } catch (_: Exception) { transferStatus = "تعذر بدء الإرسال. أعد المحاولة." }
-                                        }
-                                    },
-                                    enabled = selectedFileUris.isNotEmpty() && remoteOverlayIp != null && vpnController.isRunning(),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
-                                ) { Text("إرسال الملفات") }
-                            }
                             if (pairingStatus.contains("تعذر") || pairingStatus.contains("فشل")) {
                                 Button(onClick = { homeScreen = if (pairedReceiverSide) "receive" else "send" }, modifier = Modifier.fillMaxWidth()) { Text("إعادة المحاولة") }
                             }
