@@ -360,6 +360,23 @@ export class TransferSession extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server, [role]);
     server.serializeAttachment({ role, connectedAt: Date.now() });
 
+    // A sender can claim the code and send pair-request before the receiver's
+    // WebSocket finishes connecting. Replay that request to a late receiver.
+    if (role === "receiver") {
+      const pendingPairRequest = await this.ctx.storage.transaction(async txn => {
+        const pending = await txn.get<unknown>("pending:pair-request");
+        if (pending !== undefined) await txn.delete("pending:pair-request");
+        return pending;
+      });
+      if (pendingPairRequest !== undefined) {
+        server.send(JSON.stringify({
+          type: "pair-request",
+          from: "sender",
+          payload: pendingPairRequest
+        }));
+      }
+    }
+
     // ICE candidates may arrive before the other peer opens its WebSocket.
     // Replay the latest candidate from the opposite role on late connection.
     const oppositeRole: PeerRole = role === "sender" ? "receiver" : "sender";
@@ -559,6 +576,40 @@ export class TransferSession extends DurableObject<Env> {
     // race where one peer advertises before the other peer has connected.
     if (parsed.type === "ice") {
       await this.ctx.storage.put(`ice:${role}`, payload);
+    }
+
+    // Pair requests must not be lost if the receiver is still opening its
+    // WebSocket. Queue first, then let exactly one side consume the request:
+    // either this handler (if the receiver is already connected) or the
+    // receiver's connection handler above.
+    if (parsed.type === "pair-request" && role === "sender") {
+      await this.ctx.storage.put("pending:pair-request", payload);
+      const receivers = this.ctx.getWebSockets("receiver");
+      if (receivers.length > 0) {
+        const pending = await this.ctx.storage.transaction(async txn => {
+          const value = await txn.get<unknown>("pending:pair-request");
+          if (value !== undefined) await txn.delete("pending:pair-request");
+          return value;
+        });
+        if (pending !== undefined) {
+          const requestEnvelope = JSON.stringify({
+            type: "pair-request",
+            from: "sender",
+            payload: pending
+          });
+          let delivered = false;
+          for (const peer of receivers) {
+            try {
+              peer.send(requestEnvelope);
+              delivered = true;
+            } catch {
+              // Restore below if the receiver disconnected before delivery.
+            }
+          }
+          if (!delivered) await this.ctx.storage.put("pending:pair-request", pending);
+        }
+      }
+      return;
     }
 
     for (const peer of this.ctx.getWebSockets(role === "sender" ? "receiver" : "sender")) {
