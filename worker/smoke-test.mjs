@@ -216,7 +216,7 @@ if ((await senderAccepted).from !== "receiver") throw new Error("Sender did not 
 receiverSocket.close();
 senderSocket.close();
 
-  const socket = new WebSocket(receiverPair.websocketUrl.replace("wss://", "ws://") +
+  const wrongRole = new WebSocket(receiverPair.websocketUrl.replace("wss://", "ws://") +
   `?token=${receiverPair.receiverToken}&role=sender`);
 const wrongRoleResult = await new Promise(resolve => {
   wrongRole.addEventListener("open", () => resolve("open"), { once: true });
