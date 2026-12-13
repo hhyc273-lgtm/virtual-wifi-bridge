@@ -119,7 +119,7 @@ class SignalingClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (closed.get()) return
+                if (closed.get() || socket !== webSocket) return
                 val detail = reason.ifBlank { "أُغلقت جلسة الإشارة." }
                 if (reason == "session_expired" || code == 1008) {
                     listener.onDisconnected("$detail انتهت الجلسة؛ أنشئ رمزاً جديداً.")
@@ -129,7 +129,7 @@ class SignalingClient(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (closed.get()) return
+                if (closed.get() || socket !== webSocket) return
                 scheduleReconnect(t.message ?: "انقطع اتصال الإشارة.")
             }
         })
@@ -137,6 +137,10 @@ class SignalingClient(
 
     private fun scheduleReconnect(reason: String) {
         if (closed.get()) return
+        if (session.expiresAt > 0L && System.currentTimeMillis() >= session.expiresAt) {
+            listener.onDisconnected("انتهت صلاحية جلسة الإشارة؛ أنشئ رمزاً جديداً.")
+            return
+        }
         val attempt = reconnectAttempts.incrementAndGet()
         if (attempt > MAX_RECONNECT_ATTEMPTS) {
             listener.onDisconnected("$reason تعذرت إعادة الاتصال بعد عدة محاولات؛ أعد إنشاء الجلسة.")
