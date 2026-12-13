@@ -134,7 +134,7 @@ private fun TornHome() {
     var selectedFile by remember { mutableStateOf<String?>(null) }
     var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
     var selectedFileUris by remember { mutableStateOf(emptyList<Uri>()) }
-    var transferStatus by remember { mutableStateOf("نقل الملفات يتطلب مصافحة WireGuard ناجحة.") }
+    var transferStatus by remember { mutableStateOf("بانتظار بدء النقل.") }
     var transferProgressText by remember { mutableStateOf("لم يبدأ نقل ملف بعد.") }
     var fileReceiverActive by remember { mutableStateOf(false) }
     var devicePublicKey by remember { mutableStateOf<String?>(null) }
