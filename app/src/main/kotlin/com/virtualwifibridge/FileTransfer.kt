@@ -4,7 +4,11 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.os.Build
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.content.ContentValues
+import android.net.Uri
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -46,7 +50,7 @@ class FileTransferServer(private val context: Context, private val localOverlayI
     interface Listener {
         fun onStatus(message: String)
         fun onProgress(completedBytes: Long, totalBytes: Long)
-        fun onCompleted(file: File)
+        fun onCompleted(location: String)
         fun onError(message: String)
     }
 
@@ -127,23 +131,77 @@ class FileTransferServer(private val context: Context, private val localOverlayI
                 error("فشلت مطابقة SHA-256؛ حُذف الملف غير السليم.")
             }
 
-            var destination = File(directory, name)
-            val dot = name.lastIndexOf('.')
-            val base = if (dot > 0) name.substring(0, dot) else name
-            val extension = if (dot > 0) name.substring(dot) else ""
-            var index = 1
-            while (destination.exists()) {
-                destination = File(directory, base + " (" + index + ")" + extension)
-                index++
-            }
-            if (!part.renameTo(destination)) {
-                part.copyTo(destination, overwrite = false)
-                part.delete()
-            }
+            val savedLocation = saveVerifiedFile(part, name, directory)
             output.writeBoolean(true)
             output.flush()
-            listener.onCompleted(destination)
+            listener.onCompleted(savedLocation)
         }
+    }
+
+    private fun saveVerifiedFile(part: File, name: String, fallbackDirectory: File): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val relativePath = Environment.DIRECTORY_DOWNLOADS + "/TORN/"
+            val resolver = context.contentResolver
+            val existingNames = mutableSetOf<String>()
+            resolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+                arrayOf(relativePath),
+                null
+            )?.use { cursor ->
+                val index = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                while (index >= 0 && cursor.moveToNext()) {
+                    cursor.getString(index)?.let(existingNames::add)
+                }
+            }
+            val finalName = uniqueName(name, existingNames)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, finalName)
+                put(MediaStore.MediaColumns.MIME_TYPE, java.net.URLConnection.guessContentTypeFromName(finalName)
+                    ?: "application/octet-stream")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("تعذر إنشاء الملف داخل مجلد التنزيلات العام.")
+            try {
+                resolver.openOutputStream(uri, "w")?.use { output ->
+                    FileInputStream(part).use { input -> input.copyTo(output, FileTransferProtocol.BUFFER_BYTES) }
+                } ?: error("تعذر فتح الملف النهائي للكتابة.")
+                val publish = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(uri, publish, null, null)
+                if (!part.delete()) part.deleteOnExit()
+                return "Downloads/TORN/$finalName"
+            } catch (error: Exception) {
+                resolver.delete(uri, null, null)
+                throw error
+            }
+        }
+
+        val finalName = uniqueName(name, fallbackDirectory.listFiles()?.map { it.name }?.toSet().orEmpty())
+        val destination = File(fallbackDirectory, finalName)
+        if (!part.renameTo(destination)) {
+            part.copyTo(destination, overwrite = false)
+            part.delete()
+        }
+        return destination.absolutePath
+    }
+
+    private fun uniqueName(requested: String, existing: Set<String>): String {
+        if (requested !in existing) return requested
+        val dot = requested.lastIndexOf('.')
+        val base = if (dot > 0) requested.substring(0, dot) else requested
+        val extension = if (dot > 0) requested.substring(dot) else ""
+        var index = 1
+        var candidate: String
+        do {
+            candidate = "$base ($index)$extension"
+            index++
+        } while (candidate in existing)
+        return candidate
     }
 
     override fun close() {
