@@ -54,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import android.os.Build
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -136,6 +137,8 @@ private fun TornHome() {
     var sendStarted by remember { mutableStateOf(false) }
     var isClaimingPairing by remember { mutableStateOf(false) }
     var isCreatingPairing by remember { mutableStateOf(false) }
+    var pairRequestResolved by remember { mutableStateOf(false) }
+    var pairRequestJob by remember { mutableStateOf<Job?>(null) }
     var tunnelStartAttempted by remember { mutableStateOf(false) }
     var joinCode by remember { mutableStateOf("") }
     var selectedFile by remember { mutableStateOf<String?>(null) }
@@ -440,6 +443,9 @@ private fun TornHome() {
 
 
     fun connectPairedSession(session: SignalingSession, role: SignalRole, receiverSide: Boolean) {
+        pairRequestJob?.cancel()
+        pairRequestJob = null
+        pairRequestResolved = false
         signalingClient?.close()
         incomingPairRequest = false
         activePairSession = session
@@ -459,12 +465,24 @@ private fun TornHome() {
                 if (receiverSide) {
                     pairingStatus = "الرمز جاهز. بانتظار طلب اتصال من الجهاز المرسل."
                 } else {
-                    val sent = signalingClient?.send(
-                        "pair-request",
-                        org.json.JSONObject().put("deviceName", Build.MODEL ?: "جهاز Android")
-                    ) == true
-                    pairingStatus = if (sent) "أُرسل طلب الاتصال. انتظر موافقة الجهاز المستقبل."
-                        else "اتصلنا بالخادم، لكن تعذر إرسال طلب الاتصال. أعد المحاولة."
+                    // The receiver may still be opening its WebSocket after the
+                    // sender claims the code. Retry until the receiver responds.
+                    pairRequestJob?.cancel()
+                    pairRequestJob = scope.launch {
+                        repeat(15) {
+                            if (pairRequestResolved) return@launch
+                            val sent = signalingClient?.send(
+                                "pair-request",
+                                org.json.JSONObject().put("deviceName", Build.MODEL ?: "جهاز Android")
+                            ) == true
+                            if (sent) pairingStatus = "أُرسل طلب الاتصال. ننتظر موافقة الجهاز المستقبل..."
+                            delay(2000)
+                        }
+                        if (!pairRequestResolved) {
+                            pairingStatus = "لم يصل رد الجهاز المستقبل. افتح شاشة الاستقبال وأنشئ رمزاً جديداً ثم حاول مجدداً."
+                        }
+                        pairRequestJob = null
+                    }
                 }
             }
 
@@ -472,7 +490,7 @@ private fun TornHome() {
                 scope.launch {
                     when (type) {
                         "pair-request" -> {
-                            if (receiverSide) {
+                            if (receiverSide && !pairRequestResolved) {
                                 incomingPairRequest = true
                                 val name = payload?.optString("deviceName").orEmpty().ifBlank { "جهاز آخر" }
                                 pairingStatus = "الجهاز $name يطلب الاتصال. وافق فقط إذا كنت تتوقع هذا الطلب."
@@ -480,12 +498,20 @@ private fun TornHome() {
                         }
                         "pair-accept" -> {
                             if (!receiverSide) {
+                                pairRequestResolved = true
+                                pairRequestJob?.cancel()
+                                pairRequestJob = null
                                 pairingStatus = "تمت الموافقة. جارٍ تجهيز الاتصال المباشر..."
                                 beginUdpDiscovery(session, signalingClient ?: return@launch)
                             }
                         }
                         "pair-reject" -> {
-                            if (!receiverSide) pairingStatus = "رفض الجهاز المستقبل طلب الاتصال."
+                            if (!receiverSide) {
+                                pairRequestResolved = true
+                                pairRequestJob?.cancel()
+                                pairRequestJob = null
+                                pairingStatus = "رفض الجهاز المستقبل طلب الاتصال."
+                            }
                         }
                         "ice" -> try {
                             val candidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
@@ -779,6 +805,7 @@ private fun TornHome() {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Button(
                                         onClick = {
+                                            pairRequestResolved = true
                                             val sent = signalingClient?.send("pair-accept") == true
                                             incomingPairRequest = false
                                             pairingStatus = if (sent) "تمت الموافقة. جارٍ الاتصال..." else "تعذر قبول الطلب. حاول مجدداً."
@@ -788,7 +815,7 @@ private fun TornHome() {
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
                                     ) { Text("قبول") }
                                     Button(
-                                        onClick = { signalingClient?.send("pair-reject"); incomingPairRequest = false; pairingStatus = "تم رفض الطلب." },
+                                        onClick = { pairRequestResolved = true; signalingClient?.send("pair-reject"); incomingPairRequest = false; pairingStatus = "تم رفض الطلب." },
                                         modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))
                                     ) { Text("رفض") }
                                 }
@@ -802,6 +829,7 @@ private fun TornHome() {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Button(
                             onClick = {
+                                pairRequestJob?.cancel(); pairRequestJob = null
                                 signalingClient?.send("bye"); signalingClient?.close(); signalingClient = null
                                 activePairSession = null; incomingPairRequest = false; homeScreen = "home"
                             },
