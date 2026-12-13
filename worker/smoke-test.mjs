@@ -127,6 +127,19 @@ if (afterApproval.members?.length !== 2 || afterApproval.pendingRequests?.length
   throw new Error("Owner member list was not updated after approval.");
 }
 
+const memberPeers = await call(`/api/networks/${network.networkId}/peers`, {
+  headers: { Authorization: `Bearer ${join.memberToken}` }
+});
+if (memberPeers.networkId !== network.networkId || memberPeers.peers?.length !== 2 ||
+    !memberPeers.peers.some(peer => peer.publicKey === ownerPublicKey && peer.ipAddress === "10.77.0.1") ||
+    !memberPeers.peers.some(peer => peer.publicKey === memberPublicKey && peer.ipAddress === "10.77.0.2")) {
+  throw new Error("Approved member did not receive the authenticated public peer roster.");
+}
+const unauthorizedPeers = await fetch(BASE + `/api/networks/${network.networkId}/peers`, {
+  headers: { Authorization: "Bearer invalid-token" }
+});
+if (unauthorizedPeers.status !== 403) throw new Error("Unapproved callers must not access the peer roster.");
+
 
 const joinedMember = afterApproval.members.find(member => member.deviceId !== "owner");
 if (!joinedMember) throw new Error("Approved device was not listed.");
