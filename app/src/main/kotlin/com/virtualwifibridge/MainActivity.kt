@@ -4,7 +4,7 @@ import android.os.Bundle
 import android.app.Activity
 import android.net.VpnService
 import android.net.Uri
-import java.io.File
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -131,7 +131,7 @@ private fun TornHome() {
     var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
     var transferStatus by remember { mutableStateOf("نقل الملفات يتطلب مصافحة WireGuard ناجحة.") }
     var transferProgressText by remember { mutableStateOf("لم يبدأ نقل ملف بعد.") }
-    var fileServer by remember { mutableStateOf<FileTransferServer?>(null) }
+    var fileReceiverActive by remember { mutableStateOf(false) }
     var devicePublicKey by remember { mutableStateOf<String?>(null) }
 
     var identityError by remember { mutableStateOf(false) }
@@ -190,8 +190,13 @@ private fun TornHome() {
     DisposableEffect(udpProbe) {
         onDispose { udpProbe?.close() }
     }
-    DisposableEffect(fileServer) {
-        onDispose { fileServer?.close() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            transferStatus = FileTransferService.statusSnapshot
+            transferProgressText = FileTransferService.progressSnapshot
+            fileReceiverActive = FileTransferService.isReceiverActive
+            delay(1000)
+        }
     }
 
     LaunchedEffect(vpnController, remotePublicKey) {
@@ -364,6 +369,16 @@ private fun TornHome() {
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // Some document providers do not offer persistable grants.
+            }
+        }
         selectedFileUri = uri
         selectedFile = uri?.lastPathSegment ?: if (uri != null) "تم اختيار الملف" else null
     }
@@ -925,35 +940,28 @@ private fun TornHome() {
                                 require(stats.isRunning && handshakeSeen) {
                                     "لم تُسجل مصافحة WireGuard بعد. شغّل النفق على الجهازين أولاً."
                                 }
-                                if (fileServer != null) {
-                                    fileServer?.close()
-                                    fileServer = null
-                                    transferStatus = "تم إيقاف استقبال الملفات."
+                                if (fileReceiverActive) {
+                                    val stopIntent = Intent(context, FileTransferService::class.java).apply {
+                                        action = FileTransferService.ACTION_STOP_RECEIVER
+                                    }
+                                    context.startService(stopIntent)
+                                    fileReceiverActive = false
+                                    transferStatus = "جارٍ إيقاف استقبال الملفات..."
                                 } else {
-                                    val server = FileTransferServer(context, networkIp, remoteOverlayIp ?: error("عنوان الطرف الآخر غير متوفر."))
-                                    server.start(object : FileTransferServer.Listener {
-                                        override fun onStatus(message: String) {
-                                            scope.launch { transferStatus = message }
-                                        }
-                                        override fun onProgress(completedBytes: Long, totalBytes: Long) {
-                                            scope.launch {
-                                                val percent = if (totalBytes == 0L) 100 else (completedBytes * 100 / totalBytes).toInt()
-                                                transferProgressText = "استقبال: $percent% ($completedBytes / $totalBytes بايت)"
-                                            }
-                                        }
-                                        override fun onCompleted(file: File) {
-                                            scope.launch {
-                                                transferProgressText = "اكتمل الاستقبال: 100%"
-                                                transferStatus = "اكتمل الاستقبال والتحقق: " + file.absolutePath
-                                            }
-                                        }
-                                        override fun onError(message: String) {
-                                            scope.launch { transferStatus = message }
-                                        }
-                                    })
-                                    fileServer = server
+                                    val peerIp = remoteOverlayIp ?: error("عنوان الطرف الآخر غير متوفر.")
+                                    val startIntent = Intent(context, FileTransferService::class.java).apply {
+                                        action = FileTransferService.ACTION_START_RECEIVER
+                                        putExtra(FileTransferService.EXTRA_LOCAL_IP, networkIp)
+                                        putExtra(FileTransferService.EXTRA_PEER_IP, peerIp)
+                                    }
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        context.startForegroundService(startIntent)
+                                    } else {
+                                        context.startService(startIntent)
+                                    }
+                                    fileReceiverActive = true
                                     transferProgressText = "بانتظار ملف وارد."
-                                    transferStatus = "الاستقبال جاهز. اترك التطبيق مفتوحاً."
+                                    transferStatus = "جارٍ تشغيل الاستقبال في الخلفية..."
                                 }
                             } catch (error: Exception) {
                                 transferStatus = error.message ?: "تعذر تشغيل استقبال الملفات."
@@ -963,7 +971,7 @@ private fun TornHome() {
                     enabled = remotePublicKey != null && vpnController.isRunning(),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
-                ) { Text(if (fileServer == null) "تشغيل استقبال الملفات" else "إيقاف استقبال الملفات") }
+                ) { Text(if (!fileReceiverActive) "تشغيل استقبال الملفات في الخلفية" else "إيقاف استقبال الملفات") }
                 Button(
                     onClick = {
                         val uri = selectedFileUri
@@ -979,23 +987,18 @@ private fun TornHome() {
                                     require(stats.isRunning && handshakeSeen) {
                                         "لم تُسجل مصافحة WireGuard بعد. شغّل النفق على الجهازين أولاً."
                                     }
-                                    transferProgressText = "جارٍ تجهيز الملف للتحقق من بصمته..."
-                                    val result = withContext(Dispatchers.IO) {
-                                        FileTransferClient.send(
-                                            resolver = context.contentResolver,
-                                            uri = uri,
-                                            remoteIp = peerIp,
-                                            onStatus = { message -> scope.launch { transferStatus = message } },
-                                            onProgress = { completedBytes, totalBytes ->
-                                                scope.launch {
-                                                    val percent = if (totalBytes == 0L) 100 else (completedBytes * 100 / totalBytes).toInt()
-                                                    transferProgressText = "إرسال: $percent% ($completedBytes / $totalBytes بايت)"
-                                                }
-                                            }
-                                        )
+                                    val sendIntent = Intent(context, FileTransferService::class.java).apply {
+                                        action = FileTransferService.ACTION_SEND_FILE
+                                        putExtra(FileTransferService.EXTRA_FILE_URI, uri.toString())
+                                        putExtra(FileTransferService.EXTRA_PEER_IP, peerIp)
                                     }
-                                    transferProgressText = "اكتمل الإرسال: 100%"
-                                    transferStatus = result
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        context.startForegroundService(sendIntent)
+                                    } else {
+                                        context.startService(sendIntent)
+                                    }
+                                    transferProgressText = "سيستمر الإرسال في الخلفية."
+                                    transferStatus = "بدأ إرسال الملف عبر خدمة TORN."
                                 } catch (error: Exception) {
                                     transferStatus = error.message ?: "فشل نقل الملف."
                                 }
@@ -1008,7 +1011,7 @@ private fun TornHome() {
                     colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
                 ) { Text("إرسال إلى الجهاز الآخر") }
                 Text(
-                    "النقل يستخدم TCP داخل عنوان WireGuard الخاص، ويستأنف من آخر بايت محفوظ عند إعادة المحاولة. تُفحص بصمة SHA-256 قبل اعتماد الملف. يجب تشغيل الاستقبال على الجهاز الآخر أولاً.",
+                    "النقل يستخدم TCP داخل عنوان WireGuard الخاص، ويستمر في الخلفية بإشعار دائم حتى اكتماله. يستأنف من آخر بايت محفوظ عند إعادة المحاولة، وتُفحص بصمة SHA-256 قبل اعتماد الملف. شغّل الاستقبال على الجهاز الآخر أولاً.",
                     color = TornMuted,
                     fontSize = 11.sp
                 )
