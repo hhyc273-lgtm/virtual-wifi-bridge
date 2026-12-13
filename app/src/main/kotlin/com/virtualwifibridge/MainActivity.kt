@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import android.os.Build
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -149,6 +150,7 @@ private fun TornHome() {
     var remotePublicKey by remember { mutableStateOf<String?>(null) }
     var remoteOverlayIp by remember { mutableStateOf<String?>(null) }
     var vpnStatus by remember { mutableStateOf("نفق WireGuard غير مشغّل.") }
+    var vpnDiagnostics by remember { mutableStateOf("لا توجد إحصاءات اتصال بعد.") }
     var pendingWireGuardConfig by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val identityStore = remember(context) { DeviceIdentityStore(context) }
@@ -181,6 +183,32 @@ private fun TornHome() {
     }
     DisposableEffect(udpProbe) {
         onDispose { udpProbe?.close() }
+    }
+
+    LaunchedEffect(vpnController, remotePublicKey) {
+        while (true) {
+            try {
+                if (vpnController.isRunning()) {
+                    val stats = withContext(Dispatchers.IO) {
+                        vpnController.diagnostics(remotePublicKey)
+                    }
+                    val handshake = if (stats.latestHandshakeEpochMillis <= 0L) {
+                        "لم تكتمل مصافحة WireGuard بعد"
+                    } else {
+                        "آخر مصافحة: " + android.text.format.DateFormat.format(
+                            "yyyy-MM-dd HH:mm:ss",
+                            java.util.Date(stats.latestHandshakeEpochMillis)
+                        )
+                    }
+                    vpnDiagnostics = "${handshake} • استقبال: ${stats.rxBytes} بايت • إرسال: ${stats.txBytes} بايت"
+                } else {
+                    vpnDiagnostics = "واجهة VPN متوقفة."
+                }
+            } catch (error: Exception) {
+                vpnDiagnostics = error.message ?: "تعذر قراءة إحصاءات WireGuard."
+            }
+            delay(2000)
+        }
     }
 
     fun startUdpAttemptIfReady(client: SignalingClient) {
@@ -713,7 +741,7 @@ private fun TornHome() {
                                                 } catch (error: Exception) {
                                                     udpStatus = error.message ?: "وصل عنوان UDP غير صالح."
                                                 }
-                                                "ready" -> signalingStatus = "وصلت إشارة اختبار من الجهاز الآخر."
+                                                "ready" -> handleRemoteReady(payload)
                                                 "bye" -> signalingStatus = "أنهى الجهاز الآخر جلسة الاتصال."
                                                 "reject" -> signalingStatus = "رفض الجهاز الآخر محاولة الاتصال."
                                                 else -> signalingStatus = "وصلت رسالة تفاوض $type."
@@ -787,6 +815,12 @@ private fun TornHome() {
                 Text("منفذ UDP المحلي المحجوز: ${localUdpPort ?: "غير جاهز"}", color = TornInk, fontSize = 12.sp)
                 Text("نقطة الطرف الآخر: ${remotePeerEndpoint ?: "لم يكتمل الاختبار"}", color = TornInk, fontSize = 12.sp)
                 Text(vpnStatus, color = TornBlueDark, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(vpnDiagnostics, color = TornInk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "حالة الواجهة UP لا تعني نجاح الاتصال. نعتبر المصافحة مثبتة فقط عند ظهور وقت مصافحة حديث، وتظل عدادات الحزم دليلاً إضافياً على حركة البيانات.",
+                    color = TornMuted,
+                    fontSize = 11.sp
+                )
                 Button(
                     onClick = {
                         scope.launch {
