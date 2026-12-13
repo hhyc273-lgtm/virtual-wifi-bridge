@@ -174,6 +174,6 @@ class SignalingClient(
 
     private companion object {
         const val MAX_RECONNECT_ATTEMPTS = 10
-        val ALLOWED_TYPES = setOf("offer", "answer", "ice", "ready", "reject", "bye", "pair-request", "pair-accept", "pair-reject")
+        val ALLOWED_TYPES = setOf("offer", "answer", "ice", "ready", "reject", "bye", "pair-request", "pair-accept", "pair-reject", "receiver-ready")
     }
 }
