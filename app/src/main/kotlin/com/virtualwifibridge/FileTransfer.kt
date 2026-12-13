@@ -45,6 +45,7 @@ object FileTransferProtocol {
 class FileTransferServer(private val context: Context, private val localOverlayIp: String, private val expectedPeerIp: String) : AutoCloseable {
     interface Listener {
         fun onStatus(message: String)
+        fun onProgress(completedBytes: Long, totalBytes: Long)
         fun onCompleted(file: File)
         fun onError(message: String)
     }
@@ -114,6 +115,7 @@ class FileTransferServer(private val context: Context, private val localOverlayI
                     if (count < 0) throw EOFException("انقطع الاتصال؛ سيُستأنف الملف عند إعادة المحاولة.")
                     target.write(buffer, 0, count)
                     remaining -= count
+                    listener.onProgress(size - remaining, size)
                 }
                 target.fd.sync()
             }
@@ -156,7 +158,8 @@ object FileTransferClient {
         resolver: ContentResolver,
         uri: Uri,
         remoteIp: String,
-        onStatus: (String) -> Unit = {}
+        onStatus: (String) -> Unit = {},
+        onProgress: (completedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): String {
         val metadata = queryMetadata(resolver, uri)
         require(FileTransferProtocol.validTransferSize(metadata.second)) {
@@ -202,6 +205,7 @@ object FileTransferClient {
                     if (count < 0) throw EOFException("تغير الملف أو انتهى قبل اكتمال الإرسال.")
                     output.write(buffer, 0, count)
                     remaining -= count
+                    onProgress(metadata.second - remaining, metadata.second)
                 }
                 output.flush()
             } ?: error("تعذر إعادة فتح الملف للإرسال.")
