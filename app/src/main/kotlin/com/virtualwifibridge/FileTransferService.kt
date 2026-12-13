@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
@@ -22,6 +23,10 @@ class FileTransferService : Service() {
     @Volatile private var senderActive = false
     private val senderExecutor = Executors.newSingleThreadExecutor()
     private var lastNotificationUpdate = 0L
+    private var lastProgressAt = 0L
+    private var lastProgressBytes = 0L
+    private var currentSpeedBytesPerSecond = 0L
+    @Volatile private var currentProgressPercent = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -60,7 +65,7 @@ class FileTransferService : Service() {
 
             ACTION_SEND_FILE -> {
                 startForegroundCompat("جارٍ إرسال الملف...")
-                val uri = intent.getStringExtra(EXTRA_FILE_URI)?.let(Uri::parse)
+                val uri = intent.getStringExtra(EXTRA_FILE_URI)?.let { Uri.parse(it) }
                 val remoteIp = intent.getStringExtra(EXTRA_PEER_IP).orEmpty()
                 if (uri == null || !isOverlayIp(remoteIp)) {
                     publishStatus("الملف أو عنوان الجهاز المستقبل غير صالح.")
@@ -90,8 +95,7 @@ class FileTransferService : Service() {
             override fun onStatus(message: String) = publishStatus(message)
 
             override fun onProgress(completedBytes: Long, totalBytes: Long) {
-                val percent = if (totalBytes == 0L) 100 else (completedBytes * 100 / totalBytes).toInt()
-                progressSnapshot = "استقبال: $percent% ($completedBytes / $totalBytes بايت)"
+                updateProgress("استقبال", completedBytes, totalBytes)
                 publishStatus("جارٍ استقبال الملف...")
                 updateNotification(throttle = true)
             }
@@ -105,6 +109,7 @@ class FileTransferService : Service() {
         })
         receiver = server
         isReceiverActive = true
+        resetProgress()
         progressSnapshot = "بانتظار ملف وارد."
         publishStatus("الاستقبال جاهز في الخلفية. يمكنك تصغير التطبيق.")
     }
@@ -116,6 +121,7 @@ class FileTransferService : Service() {
         }
         senderActive = true
         isSenderActive = true
+        resetProgress()
         progressSnapshot = "جارٍ تجهيز الملف للتحقق من بصمته..."
         publishStatus("جارٍ إرسال الملف في الخلفية...")
         senderExecutor.execute {
@@ -126,8 +132,7 @@ class FileTransferService : Service() {
                     remoteIp = remoteIp,
                     onStatus = { publishStatus(it) },
                     onProgress = { completedBytes, totalBytes ->
-                        val percent = if (totalBytes == 0L) 100 else (completedBytes * 100 / totalBytes).toInt()
-                        progressSnapshot = "إرسال: $percent% ($completedBytes / $totalBytes بايت)"
+                        updateProgress("إرسال", completedBytes, totalBytes)
                         updateNotification(throttle = true)
                     }
                 )
@@ -147,6 +152,31 @@ class FileTransferService : Service() {
             }
         }
     }
+
+    private fun resetProgress() {
+        lastProgressAt = 0L
+        lastProgressBytes = 0L
+        currentSpeedBytesPerSecond = 0L
+        currentProgressPercent = 0
+    }
+
+    private fun updateProgress(direction: String, completedBytes: Long, totalBytes: Long) {
+        val now = SystemClock.elapsedRealtime()
+        if (lastProgressAt > 0L && now > lastProgressAt && completedBytes >= lastProgressBytes) {
+            currentSpeedBytesPerSecond = ((completedBytes - lastProgressBytes) * 1000L) / (now - lastProgressAt)
+        }
+        lastProgressAt = now
+        lastProgressBytes = completedBytes
+        currentProgressPercent = if (totalBytes == 0L) 100 else (completedBytes * 100 / totalBytes).toInt().coerceIn(0, 100)
+        progressSnapshot = "$direction: $currentProgressPercent% ($completedBytes / $totalBytes بايت) • ${formatSpeed(currentSpeedBytesPerSecond)}"
+    }
+
+    private fun formatSpeed(bytesPerSecond: Long): String =
+        if (bytesPerSecond >= 1024L * 1024L) {
+            String.format(Locale.US, "%.2f MB/s", bytesPerSecond / (1024.0 * 1024.0))
+        } else {
+            String.format(Locale.US, "%.0f KB/s", bytesPerSecond / 1024.0)
+        }
 
     private fun publishStatus(message: String) {
         statusSnapshot = message
@@ -183,6 +213,7 @@ class FileTransferService : Service() {
                 .setContentTitle("TORN — نقل الملفات")
                 .setContentText(content.take(240))
                 .setStyle(Notification.BigTextStyle().bigText(content))
+                .setProgress(100, currentProgressPercent, false)
                 .setOngoing(receiver != null || senderActive)
                 .setOnlyAlertOnce(true)
                 .build()
@@ -192,6 +223,7 @@ class FileTransferService : Service() {
                 .setSmallIcon(android.R.drawable.stat_sys_upload)
                 .setContentTitle("TORN — نقل الملفات")
                 .setContentText(content.take(240))
+                .setProgress(100, currentProgressPercent, false)
                 .setOngoing(receiver != null || senderActive)
                 .setOnlyAlertOnce(true)
                 .build()
@@ -233,13 +265,13 @@ class FileTransferService : Service() {
         const val EXTRA_FILE_URI = "file_uri"
 
         @Volatile var statusSnapshot: String = "لم يبدأ نقل الملفات بعد."
-            private set
+            internal set
         @Volatile var progressSnapshot: String = "لم يبدأ نقل ملف بعد."
-            private set
+            internal set
         @Volatile var isReceiverActive: Boolean = false
-            private set
+            internal set
         @Volatile var isSenderActive: Boolean = false
-            private set
+            internal set
 
         private const val CHANNEL_ID = "torn_file_transfers"
         private const val NOTIFICATION_ID = 43177
