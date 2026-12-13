@@ -14,9 +14,20 @@ const MAX_NETWORK_MEMBERS = 32;
 function validNetworkId(value: string): boolean { return /^[a-f0-9]{24}$/.test(value); }
 function bearer(request: Request): string { const value = request.headers.get("Authorization") ?? ""; return value.startsWith("Bearer ") ? value.slice(7) : ""; }
 function safeEqual(a: string, b: string): boolean { if (a.length !== b.length) return false; let diff = 0; for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i); return diff === 0; }
-function cleanDeviceName(value: unknown): string { if (typeof value !== "string") return "جهاز"; return value.trim().replace(/[\\u0000-\\u001f\\u007f]/g, "").slice(0, 48) || "جهاز"; }
+function cleanDeviceName(value: unknown): string { if (typeof value !== "string") return "جهاز"; return value.trim().replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 48) || "جهاز"; }
 function validPublicKey(value: unknown): value is string { return typeof value === "string" && /^[A-Za-z0-9+/]{42,44}={0,2}$/.test(value); }
-async function readJson(request: Request): Promise<Record<string, unknown> | null> { try { const value: unknown = await request.json(); return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null; } catch { return null; } }
+async function readJson(request: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).byteLength > 8192) return null;
+    const value: unknown = JSON.parse(raw);
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const MAX_SIGNAL_BYTES = 64 * 1024;
@@ -198,7 +209,7 @@ export class TransferSession extends DurableObject<Env> {
 
     const stored = await this.ctx.storage.get<{ tokenHash: string; expiresAt: number }>("session");
     if (!stored || stored.expiresAt <= Date.now() ||
-        await sha256Hex(token) !== stored.tokenHash) {
+        !safeEqual(await sha256Hex(token), stored.tokenHash)) {
       return new Response("session_invalid_or_expired", { status: 401 });
     }
 
