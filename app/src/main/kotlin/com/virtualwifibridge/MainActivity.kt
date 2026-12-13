@@ -5,13 +5,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -19,7 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,7 +33,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -36,32 +43,75 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val Forest = Color(0xFF10251B)
-private val Olive = Color(0xFF9CAF78)
-private val Gold = Color(0xFFD8BC78)
-private val Card = Color(0xFF1B3428)
+private val TornBlue = Color(0xFF62B6F5)
+private val TornBlueDark = Color(0xFF1976C9)
+private val TornPaleBlue = Color(0xFFEAF6FF)
+private val TornInk = Color(0xFF101820)
+private val TornMuted = Color(0xFF607080)
+private val TornWhite = Color(0xFFFFFFFF)
+private val TornCanvas = Color(0xFFF4F9FD)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
-                primary = Olive,
-                secondary = Gold,
-                background = Forest,
-                surface = Card,
-                onPrimary = Forest,
-                onBackground = Color(0xFFF4F1E8),
-                onSurface = Color(0xFFF4F1E8)
-            )) {
-                BridgeHome()
+            MaterialTheme(
+                colorScheme = lightColorScheme(
+                    primary = TornBlueDark,
+                    onPrimary = TornWhite,
+                    secondary = TornBlue,
+                    background = TornCanvas,
+                    surface = TornWhite,
+                    onBackground = TornInk,
+                    onSurface = TornInk,
+                    outline = Color(0xFFD7E4EE)
+                )
+            ) {
+                TornHome()
             }
         }
     }
 }
 
 @Composable
-private fun BridgeHome() {
+private fun TornLogoMark() {
+    Row(
+        modifier = Modifier.height(38.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        listOf(22, 30, 38).forEach { barWidth ->
+            Box(
+                modifier = Modifier
+                    .width(barWidth.dp)
+                    .height(7.dp)
+                    .graphicsLayer { rotationZ = -24f }
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(TornBlue)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TornCard(content: @Composable () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = TornWhite,
+        shape = RoundedCornerShape(22.dp),
+        shadowElevation = 2.dp,
+        tonalElevation = 1.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun TornHome() {
     var joinCode by remember { mutableStateOf("") }
     var selectedFile by remember { mutableStateOf<String?>(null) }
     var devicePublicKey by remember { mutableStateOf<String?>(null) }
@@ -84,119 +134,124 @@ private fun BridgeHome() {
         selectedFile = uri?.lastPathSegment ?: if (uri != null) "تم اختيار الملف" else null
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Forest) {
+    Surface(modifier = Modifier.fillMaxSize(), color = TornCanvas) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 22.dp, vertical = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(12.dp))
-            Text("VWB", color = Gold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(
-                text = "Virtual Wi-Fi Bridge",
-                color = Color(0xFFF4F1E8),
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                TornLogoMark()
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "TORN",
+                    color = TornInk,
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 3.sp
+                )
+            }
             Text(
                 text = "شبكتك الخاصة، أينما كانت أجهزتك",
-                color = Olive,
-                fontSize = 15.sp
+                color = TornMuted,
+                fontSize = 14.sp
             )
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = Card,
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("هوية هذا الجهاز", color = Gold, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            TornCard {
+                Text("هوية هذا الجهاز", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(
+                    text = when {
+                        identityError -> "تعذر إنشاء الهوية الآمنة. لم يتم إنشاء مفتاح بديل."
+                        devicePublicKey == null -> "جارٍ إنشاء هوية تشفير محلية..."
+                        else -> "المفتاح العام لهذا الجهاز:"
+                    },
+                    color = TornMuted,
+                    fontSize = 13.sp
+                )
+                if (devicePublicKey != null) {
                     Text(
-                        text = when {
-                            identityError -> "تعذر إنشاء الهوية الآمنة. لم يتم إنشاء مفتاح بديل."
-                            devicePublicKey == null -> "جارٍ إنشاء هوية تشفير محلية..."
-                            else -> "المفتاح العام — سيُستخدم لاحقاً للتعرّف الآمن على هذا الجهاز:"
-                        },
-                        color = Color(0xFFE5E9E2),
-                        fontSize = 13.sp
+                        text = devicePublicKey!!,
+                        color = TornInk,
+                        fontSize = 11.sp
                     )
-                    if (devicePublicKey != null) {
-                        Text(
-                            text = devicePublicKey!!,
-                            color = Olive,
-                            fontSize = 11.sp
-                        )
-                    }
+                }
+                Surface(
+                    color = TornPaleBlue,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
                     Text(
-                        text = "المفتاح الخاص محفوظ مشفراً على الهاتف ولا يظهر هنا.",
-                        color = Color(0xFFE9DDBD),
+                        text = "المفتاح الخاص محفوظ مشفّراً على الهاتف ولا يظهر هنا.",
+                        modifier = Modifier.padding(11.dp),
+                        color = TornBlueDark,
                         fontSize = 12.sp
                     )
                 }
             }
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = Card,
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("إرسال ملف", color = Gold, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text(
-                        selectedFile ?: "اختر صورة أو فيديو أو مستنداً أو ملفاً آخر من هاتفك.",
-                        color = Color(0xFFE5E9E2)
+            TornCard {
+                Text("إرسال ملف", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(
+                    selectedFile ?: "اختر صورة أو فيديو أو مستنداً أو أي ملف من هاتفك.",
+                    color = TornMuted,
+                    fontSize = 14.sp
+                )
+                Button(
+                    onClick = { filePicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TornBlue,
+                        contentColor = TornInk
                     )
-                    Button(
-                        onClick = { filePicker.launch(arrayOf("*/*")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Olive, contentColor = Forest)
-                    ) {
-                        Text("اختيار ملف")
-                    }
+                ) {
+                    Text("اختيار ملف", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            TornCard {
+                Text("الانضمام إلى شبكة", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                OutlinedTextField(
+                    value = joinCode,
+                    onValueChange = { joinCode = it.take(64) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("رمز الدعوة") },
+                    placeholder = { Text("سيُفعّل عند اكتمال نظام الشبكات") }
+                )
+                Button(
+                    onClick = { },
+                    enabled = false,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("الانضمام — قيد التطوير")
                 }
             }
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = Card,
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("الانضمام إلى شبكة", color = Gold, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    OutlinedTextField(
-                        value = joinCode,
-                        onValueChange = { joinCode = it.take(64) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("رمز الدعوة") },
-                        placeholder = { Text("سيُفعّل عند اكتمال نظام الشبكات") }
-                    )
-                    Button(
-                        onClick = { },
-                        enabled = false,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("الانضمام — قيد التطوير")
-                    }
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = Color(0xFF29382B),
-                shape = RoundedCornerShape(14.dp)
+                color = TornPaleBlue,
+                shape = RoundedCornerShape(15.dp)
             ) {
                 Text(
                     text = "تم تجهيز هوية هذا الجهاز. الاتصال بين الأجهزة ونفق الشبكة لم يُفعّلا بعد.",
                     modifier = Modifier.padding(14.dp),
-                    color = Color(0xFFE9DDBD),
+                    color = TornBlueDark,
                     fontSize = 13.sp
                 )
             }
             Spacer(Modifier.weight(1f))
-            Text("شبكة خاصة مشفّرة • اتصال مباشر أولاً", color = Olive, fontSize = 12.sp)
+            Text(
+                "شبكة خاصة مشفّرة • اتصال مباشر أولاً",
+                color = TornMuted,
+                fontSize = 12.sp
+            )
         }
     }
 }
