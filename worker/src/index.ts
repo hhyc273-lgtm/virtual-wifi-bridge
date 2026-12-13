@@ -91,7 +91,7 @@ export default {
       const sessionStub = env.SESSIONS.getByName(sessionId);
       const initialized = await sessionStub.fetch("https://session.internal/create", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tokenHash: await sha256Hex(receiverToken), expiresAt })
+        body: JSON.stringify({ tokenHash: await sha256Hex(receiverToken), expiresAt, paired: true })
       });
       if (!initialized.ok) return json({ error: "session_creation_failed" }, 500);
       const pairStub = env.SESSIONS.getByName(`pair-${codeHash}`);
@@ -293,7 +293,7 @@ export class TransferSession extends DurableObject<Env> {
     }
 
     if (url.pathname === "/create" && request.method === "POST") {
-      const body = await request.json() as { tokenHash?: string; expiresAt?: number };
+      const body = await request.json() as { tokenHash?: string; expiresAt?: number; paired?: boolean };
       if (!body.tokenHash || !/^[a-f0-9]{64}$/.test(body.tokenHash) ||
           typeof body.expiresAt !== "number" || body.expiresAt <= Date.now()) {
         return new Response("invalid_session", { status: 400 });
@@ -304,7 +304,8 @@ export class TransferSession extends DurableObject<Env> {
 
       await this.ctx.storage.put("session", {
         tokenHash: body.tokenHash,
-        expiresAt: body.expiresAt
+        expiresAt: body.expiresAt,
+        paired: body.paired === true
       });
       await this.ctx.storage.setAlarm(body.expiresAt);
       return new Response("created", { status: 201 });
@@ -333,9 +334,10 @@ export class TransferSession extends DurableObject<Env> {
       return new Response("unauthorized", { status: 401 });
     }
 
-    const stored = await this.ctx.storage.get<{ tokenHash: string; senderTokenHash?: string; expiresAt: number }>("session");
-    const expectedTokenHash = role === "sender" && stored?.senderTokenHash
-      ? stored.senderTokenHash : stored?.tokenHash;
+    const stored = await this.ctx.storage.get<{ tokenHash: string; senderTokenHash?: string; expiresAt: number; paired?: boolean }>("session");
+    const expectedTokenHash = stored?.paired
+      ? (role === "sender" ? stored.senderTokenHash : stored.tokenHash)
+      : stored?.tokenHash;
     if (!stored || stored.expiresAt <= Date.now() ||
         !expectedTokenHash || !safeEqual(await sha256Hex(token), expectedTokenHash)) {
       return new Response("session_invalid_or_expired", { status: 401 });
