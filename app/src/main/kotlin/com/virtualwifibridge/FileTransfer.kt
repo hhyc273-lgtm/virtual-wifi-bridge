@@ -8,7 +8,6 @@ import android.os.Build
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.content.ContentValues
-import android.net.Uri
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -172,7 +171,9 @@ class FileTransferServer(private val context: Context, private val localOverlayI
                 val publish = ContentValues().apply {
                     put(MediaStore.MediaColumns.IS_PENDING, 0)
                 }
-                resolver.update(uri, publish, null, null)
+                check(resolver.update(uri, publish, null, null) > 0) {
+                    "تعذر إظهار الملف داخل مجلد التنزيلات."
+                }
                 if (!part.delete()) part.deleteOnExit()
                 return "Downloads/TORN/$finalName"
             } catch (error: Exception) {
