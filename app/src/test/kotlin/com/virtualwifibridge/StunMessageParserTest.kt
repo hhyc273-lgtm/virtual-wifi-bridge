@@ -20,7 +20,7 @@ class StunMessageParserTest {
 
     @Test
     fun prefersXorMappedOverLegacyMapped() {
-        val legacy = attribute(0x0001, byteArrayOf(0, 1, 0x13, 0x88, 8, 8, 8, 8))
+        val legacy = attribute(0x0001, byteArrayOf(0, 1, 0x13, 0x88, 8, 8, 8, 8).map { it.toByte() }.toByteArray())
         val xor = attribute(0x0020, byteArrayOf(
             0, 1, 0x32, 0x44,
             (203 xor 0x21).toByte(), (0 xor 0x12).toByte(),
