@@ -170,7 +170,7 @@ if (removedResponse.status !== 403) throw new Error("Removed member token should
 
 
 const receiverPair = await call("/api/pairing/receiver", { method: "POST", body: JSON.stringify({}) });
-if (!/^\\d{8}$/.test(receiverPair.code || "") ||
+if (!/^[0-9]{8}$/.test(receiverPair.code || "") ||
     !/^[a-f0-9]{32}$/.test(receiverPair.sessionId || "") ||
     !/^[a-f0-9]{64}$/.test(receiverPair.receiverToken || "") ||
     receiverPair.expiresInSeconds !== 600) {
@@ -190,7 +190,7 @@ const replay = await fetch(BASE + "/api/pairing/claim", {
 if (replay.status !== 404) throw new Error("A pairing code must not be reusable.");
 
 async function openPairSocket(token, role) {
-  const socket = new WebSocket(receiverPair.websocketUrl.replace(/^wss:\\/\\//, "ws://") +
+  const socket = new WebSocket(receiverPair.websocketUrl.replace("wss://", "ws://") +
     `?token=${token}&role=${role}`);
   await new Promise((resolve, reject) => {
     socket.addEventListener("open", resolve, { once: true });
@@ -216,7 +216,7 @@ if ((await senderAccepted).from !== "receiver") throw new Error("Sender did not 
 receiverSocket.close();
 senderSocket.close();
 
-const wrongRole = new WebSocket(receiverPair.websocketUrl.replace(/^wss:\\/\\//, "ws://") +
+  const socket = new WebSocket(receiverPair.websocketUrl.replace("wss://", "ws://") +
   `?token=${receiverPair.receiverToken}&role=sender`);
 const wrongRoleResult = await new Promise(resolve => {
   wrongRole.addEventListener("open", () => resolve("open"), { once: true });
