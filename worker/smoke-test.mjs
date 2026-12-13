@@ -30,6 +30,64 @@ if (!session.websocketUrl?.startsWith("wss://") || session.expiresInSeconds !== 
 const missingUpgrade = await fetch(session.websocketUrl.replace(/^wss:\/\//, "http://"), { headers: { Authorization: `Bearer ${session.token}` } });
 if (missingUpgrade.status !== 426) throw new Error("Signaling endpoint should require a WebSocket upgrade.");
 
+if (typeof WebSocket !== "function") throw new Error("Node.js WebSocket support is required for signaling smoke tests.");
+function connectSignaling(role) {
+  const url = session.websocketUrl
+    .replace(/^wss:\/\//, "ws://") +
+    `?token=${session.token}&role=${role}`;
+  const socket = new WebSocket(url);
+  const queued = [];
+  const waiters = [];
+  socket.addEventListener("message", event => {
+    const message = JSON.parse(event.data);
+    const waiter = waiters.shift();
+    if (waiter) waiter(message);
+    else queued.push(message);
+  });
+  const opened = new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+  const nextMessage = () => {
+    if (queued.length) return Promise.resolve(queued.shift());
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Timed out waiting for a signaling message.")), 5000);
+      waiters.push(message => { clearTimeout(timer); resolve(message); });
+    });
+  };
+  return { socket, opened, nextMessage };
+}
+
+const sender = connectSignaling("sender");
+await sender.opened;
+sender.socket.send(JSON.stringify({
+  type: "ice",
+  payload: { protocol: "udp", candidate: "203.0.113.10:41000" }
+}));
+await new Promise(resolve => setTimeout(resolve, 150));
+
+const receiver = connectSignaling("receiver");
+const replayedCandidatePromise = receiver.nextMessage();
+await receiver.opened;
+const replayedCandidate = await replayedCandidatePromise;
+if (replayedCandidate.type !== "ice" || replayedCandidate.from !== "sender" ||
+    replayedCandidate.payload?.candidate !== "203.0.113.10:41000") {
+  throw new Error("Late signaling peer did not receive the cached ICE candidate.");
+}
+
+const senderCandidatePromise = sender.nextMessage();
+receiver.socket.send(JSON.stringify({
+  type: "ice",
+  payload: { protocol: "udp", candidate: "198.51.100.20:42000" }
+}));
+const relayedCandidate = await senderCandidatePromise;
+if (relayedCandidate.type !== "ice" || relayedCandidate.from !== "receiver" ||
+    relayedCandidate.payload?.candidate !== "198.51.100.20:42000") {
+  throw new Error("Connected signaling peer did not receive the ICE candidate.");
+}
+sender.socket.close();
+receiver.socket.close();
+
 const network = await call("/api/networks", {
   method: "POST",
   body: JSON.stringify({ publicKey: ownerPublicKey, deviceName: "Smoke owner" })

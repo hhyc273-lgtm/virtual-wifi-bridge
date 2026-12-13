@@ -233,6 +233,18 @@ export class TransferSession extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server, [role]);
     server.serializeAttachment({ role, connectedAt: Date.now() });
 
+    // ICE candidates may arrive before the other peer opens its WebSocket.
+    // Replay the latest candidate from the opposite role on late connection.
+    const oppositeRole: PeerRole = role === "sender" ? "receiver" : "sender";
+    const cachedCandidate = await this.ctx.storage.get<unknown>(`ice:${oppositeRole}`);
+    if (cachedCandidate !== undefined) {
+      server.send(JSON.stringify({
+        type: "ice",
+        from: oppositeRole,
+        payload: cachedCandidate
+      }));
+    }
+
     return new Response(null, {
       status: 101,
       webSocket: client
@@ -394,11 +406,18 @@ export class TransferSession extends DurableObject<Env> {
       return;
     }
 
+    const payload = parsed.payload ?? null;
     const envelope = JSON.stringify({
       type: parsed.type,
       from: role,
-      payload: parsed.payload ?? null
+      payload
     });
+
+    // Keep only the most recent ICE candidate for each side. This closes the
+    // race where one peer advertises before the other peer has connected.
+    if (parsed.type === "ice") {
+      await this.ctx.storage.put(`ice:${role}`, payload);
+    }
 
     for (const peer of this.ctx.getWebSockets(role === "sender" ? "receiver" : "sender")) {
       try {
