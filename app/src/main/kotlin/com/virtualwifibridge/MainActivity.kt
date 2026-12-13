@@ -437,9 +437,9 @@ private fun TornHome() {
                 // Some document providers do not offer persistable grants.
             }
         }
-        selectedFileUris = uris
-        selectedFileUri = uris.firstOrNull()
-        selectedFile = if (uris.isEmpty()) null else "تم اختيار ${uris.size} ملف"
+        selectedFileUris = (selectedFileUris + uris).distinctBy { it.toString() }
+        selectedFileUri = selectedFileUris.firstOrNull()
+        selectedFile = if (selectedFileUris.isEmpty()) null else "تم اختيار ${selectedFileUris.size} ملف"
     }
 
 
@@ -1051,12 +1051,31 @@ private fun TornHome() {
                 )
                 Text(transferStatus, color = TornInk, fontSize = 12.sp)
                 Text(transferProgressText, color = TornBlueDark, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Button(
-                    onClick = { filePicker.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
-                ) { Text("اختيار ملفات للإرسال", fontWeight = FontWeight.Bold) }
+                Text("اختر نوع الملفات", color = TornBlueDark, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { filePicker.launch(arrayOf("image/*")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("الصور") }
+                    Button(onClick = { filePicker.launch(arrayOf("video/*")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("الفيديو") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { filePicker.launch(arrayOf("audio/*")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("الصوت") }
+                    Button(onClick = { filePicker.launch(arrayOf("application/pdf", "text/*", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("المستندات") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("ملفات APK") }
+                    Button(onClick = { filePicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("كل الملفات") }
+                }
+                if (selectedFileUris.isNotEmpty()) {
+                    Button(
+                        onClick = {
+                            selectedFileUris = emptyList()
+                            selectedFileUri = null
+                            selectedFile = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
+                    ) { Text("مسح الملفات المختارة") }
+                }
                 Button(
                     onClick = {
                         scope.launch {
