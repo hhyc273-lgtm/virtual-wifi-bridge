@@ -100,9 +100,9 @@ class FileTransferService : Service() {
                 updateNotification(throttle = true)
             }
 
-            override fun onCompleted(file: File) {
+            override fun onCompleted(location: String) {
                 progressSnapshot = "اكتمل الاستقبال: 100%"
-                publishStatus("اكتمل الاستقبال والتحقق: ${file.absolutePath}")
+                publishStatus("اكتمل الاستقبال والتحقق. مكان الحفظ: $location")
             }
 
             override fun onError(message: String) = publishStatus(message)
