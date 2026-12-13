@@ -31,7 +31,9 @@ object FileTransferProtocol {
         val leaf = input.substringAfterLast('/').substringAfterLast(92.toChar())
         val cleaned = leaf.filter { it.isLetterOrDigit() || it in " ._-()" }
             .trim().take(180)
-        return cleaned.ifBlank { "TORN-received-file" }
+        return if (cleaned.isBlank() || cleaned == "." || cleaned == "..") {
+            "TORN-received-file"
+        } else cleaned
     }
 
     fun validSha256(value: String): Boolean = value.matches(Regex("^[a-f0-9]{64}$"))
