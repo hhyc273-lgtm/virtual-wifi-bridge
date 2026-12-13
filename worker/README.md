@@ -2,13 +2,13 @@
 
 ## Health check
 
-`GET /health`
+`GET https://virtual-wifi-bridge.mafia-game-d12.workers.dev/health`
 
 Returns the service status. This does not indicate that a file transfer is active.
 
 ## Create a session
 
-`POST /api/sessions`
+`POST https://virtual-wifi-bridge.mafia-game-d12.workers.dev/api/sessions`
 
 No request body is required.
 
@@ -20,7 +20,7 @@ Example response:
   "token": "64-character-hex-bearer-token",
   "expiresAt": 0,
   "expiresInSeconds": 1800,
-  "websocketUrl": "wss://your-worker.workers.dev/api/sessions/..."
+  "websocketUrl": "wss://virtual-wifi-bridge.mafia-game-d12.workers.dev/api/sessions/..."
 }
 ```
 
@@ -36,7 +36,7 @@ Connect to the returned WebSocket URL with:
 
 Example:
 
-`wss://your-worker.workers.dev/api/sessions/SESSION_ID/ws?token=TOKEN&role=sender`
+`wss://virtual-wifi-bridge.mafia-game-d12.workers.dev/api/sessions/SESSION_ID/ws?token=TOKEN&role=sender`
 
 Each role can have one active connection. Sessions expire after 30 minutes.
 
