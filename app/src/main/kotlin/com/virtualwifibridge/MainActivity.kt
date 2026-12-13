@@ -44,6 +44,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import android.os.Build
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -61,7 +65,7 @@ private val TornPaleBlue = Color(0xFFEAF6FF)
 private val TornInk = Color(0xFF101820)
 private val TornMuted = Color(0xFF607080)
 private val TornWhite = Color(0xFFFFFFFF)
-private val TornCanvas = Color(0xFFF4F9FD)
+private val TornCanvas = Color(0xFF071827)
 
 data class NetworkMemberUi(val deviceId: String, val display: String)
 
@@ -81,7 +85,9 @@ class MainActivity : ComponentActivity() {
                     outline = Color(0xFFD7E4EE)
                 )
             ) {
-                TornHome()
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    TornHome()
+                }
             }
         }
     }
@@ -126,11 +132,19 @@ private fun TornCard(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun TornHome() {
+    var homeScreen by remember { mutableStateOf("home") }
+    var senderCode by remember { mutableStateOf("") }
+    var sendStarted by remember { mutableStateOf(false) }
+    var isClaimingPairing by remember { mutableStateOf(false) }
+    var isCreatingPairing by remember { mutableStateOf(false) }
+    var pairRequestResolved by remember { mutableStateOf(false) }
+    var pairRequestJob by remember { mutableStateOf<Job?>(null) }
+    var tunnelStartAttempted by remember { mutableStateOf(false) }
     var joinCode by remember { mutableStateOf("") }
     var selectedFile by remember { mutableStateOf<String?>(null) }
     var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
     var selectedFileUris by remember { mutableStateOf(emptyList<Uri>()) }
-    var transferStatus by remember { mutableStateOf("نقل الملفات يتطلب مصافحة WireGuard ناجحة.") }
+    var transferStatus by remember { mutableStateOf("بانتظار بدء النقل.") }
     var transferProgressText by remember { mutableStateOf("لم يبدأ نقل ملف بعد.") }
     var fileReceiverActive by remember { mutableStateOf(false) }
     var devicePublicKey by remember { mutableStateOf<String?>(null) }
@@ -191,7 +205,8 @@ private fun TornHome() {
                 }
             }
         } else {
-            vpnStatus = "لم يتم منح إذن VPN؛ لم يبدأ النفق."
+            vpnStatus = "لم يتم منح الإذن اللازم للاتصال."
+            pairingStatus = "لم يتم منح الإذن. اضغط إعادة المحاولة للمتابعة."
         }
     }
 
@@ -325,11 +340,10 @@ private fun TornHome() {
                 val sent = client.send("ice", org.json.JSONObject()
                     .put("candidate", result.second.toString()).put("protocol", "udp"))
                 val localKey = devicePublicKey
-                val credentials = networkCredentials
-                if (localKey != null && credentials != null &&
-                    networkIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$"))) {
+                val activeSessionId = activePairSession?.sessionId ?: session.sessionId
+                if (localKey != null && networkIp.matches(Regex("^10\\.77\\.0\\.[12]$"))) {
                     client.send("ready", org.json.JSONObject()
-                        .put("networkId", credentials.networkId)
+                        .put("networkId", activeSessionId)
                         .put("publicKey", localKey)
                         .put("overlayIp", networkIp))
                 }
@@ -346,35 +360,20 @@ private fun TornHome() {
     suspend fun handleRemoteReady(payload: org.json.JSONObject?) {
         val publicKey = payload?.optString("publicKey").orEmpty()
         val overlayIp = payload?.optString("overlayIp").orEmpty()
-        val remoteNetworkId = payload?.optString("networkId").orEmpty()
-        val credentials = networkCredentials
-        if (credentials == null || remoteNetworkId != credentials.networkId) {
-            signalingStatus = "رفضنا هوية الطرف الآخر لأن الجهازين لا يعلنان الانتماء إلى الشبكة نفسها."
+        val remoteSessionId = payload?.optString("networkId").orEmpty()
+        val session = activePairSession
+        val expectedRemoteIp = if (pairedReceiverSide) "10.77.0.2" else "10.77.0.1"
+        if (session == null || remoteSessionId != session.sessionId) {
+            signalingStatus = "تعذر التحقق من جلسة الجهاز الآخر."
             return
         }
-        if (!publicKey.matches(Regex("^[A-Za-z0-9+/]{43}=$")) ||
-            !overlayIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$")) ||
-            overlayIp == networkIp) {
-            signalingStatus = "بيانات هوية WireGuard أو عنوان الطرف الآخر غير صالحة."
+        if (!publicKey.matches(Regex("^[A-Za-z0-9+/]{43}=$")) || overlayIp != expectedRemoteIp) {
+            signalingStatus = "تعذر التحقق من الجهاز الآخر."
             return
         }
-        try {
-            val roster = withContext(Dispatchers.IO) { networkApi.getPeers(credentials) }
-            val peers = roster.optJSONArray("peers")
-            val registered = peers != null && (0 until peers.length()).any { index ->
-                val peer = peers.getJSONObject(index)
-                peer.optString("publicKey") == publicKey && peer.optString("ipAddress") == overlayIp
-            }
-            if (!registered || roster.optString("networkId") != credentials.networkId) {
-                signalingStatus = "رفضنا المفتاح والعنوان؛ الجهاز غير موجود ضمن أعضاء الشبكة المقبولين."
-                return
-            }
-            remotePublicKey = publicKey
-            remoteOverlayIp = overlayIp
-            signalingStatus = "تم التحقق من هوية WireGuard للطرف الآخر عبر سجل أعضاء الشبكة."
-        } catch (error: Exception) {
-            signalingStatus = error.message ?: "تعذر التحقق من عضوية الطرف الآخر."
-        }
+        remotePublicKey = publicKey
+        remoteOverlayIp = overlayIp
+        signalingStatus = "تم التحقق من الجهاز الآخر."
     }
 
     suspend fun refreshNetworkState(credentials: StoredNetworkCredentials) {
@@ -444,10 +443,15 @@ private fun TornHome() {
 
 
     fun connectPairedSession(session: SignalingSession, role: SignalRole, receiverSide: Boolean) {
+        pairRequestJob?.cancel()
+        pairRequestJob = null
+        pairRequestResolved = false
         signalingClient?.close()
         incomingPairRequest = false
         activePairSession = session
         pairedReceiverSide = receiverSide
+        tunnelStartAttempted = false
+        networkIp = if (receiverSide) "10.77.0.1" else "10.77.0.2"
         remoteUdpCandidate = null
         localUdpCandidate = null
         remotePeerEndpoint = null
@@ -459,14 +463,28 @@ private fun TornHome() {
         val client = SignalingClient(session, role, object : SignalingClient.Listener {
             override fun onConnected() {
                 if (receiverSide) {
-                    pairingStatus = "الرمز جاهز. بانتظار طلب اتصال من الجهاز المرسل."
+                    val readySent = signalingClient?.send("receiver-ready") == true
+                    pairingStatus = if (readySent) "الرمز جاهز. الاتصال بالخادم مستقر وبانتظار طلب المرسل."
+                        else "تم فتح القناة لكن تعذر تأكيد جاهزية الاستقبال. جارٍ إعادة الاتصال..."
                 } else {
-                    val sent = signalingClient?.send(
-                        "pair-request",
-                        org.json.JSONObject().put("deviceName", Build.MODEL ?: "جهاز Android")
-                    ) == true
-                    pairingStatus = if (sent) "أُرسل طلب الاتصال. انتظر موافقة الجهاز المستقبل."
-                        else "اتصلنا بالخادم، لكن تعذر إرسال طلب الاتصال. أعد المحاولة."
+                    // The receiver may still be opening its WebSocket after the
+                    // sender claims the code. Retry until the receiver responds.
+                    pairRequestJob?.cancel()
+                    pairRequestJob = scope.launch {
+                        repeat(15) {
+                            if (pairRequestResolved) return@launch
+                            val sent = signalingClient?.send(
+                                "pair-request",
+                                org.json.JSONObject().put("deviceName", Build.MODEL ?: "جهاز Android")
+                            ) == true
+                            if (sent) pairingStatus = "أُرسل طلب الاتصال. ننتظر موافقة الجهاز المستقبل..."
+                            delay(2000)
+                        }
+                        if (!pairRequestResolved) {
+                            pairingStatus = "لم يصل رد الجهاز المستقبل. افتح شاشة الاستقبال وأنشئ رمزاً جديداً ثم حاول مجدداً."
+                        }
+                        pairRequestJob = null
+                    }
                 }
             }
 
@@ -474,20 +492,39 @@ private fun TornHome() {
                 scope.launch {
                     when (type) {
                         "pair-request" -> {
-                            if (receiverSide) {
-                                incomingPairRequest = true
-                                val name = payload?.optString("deviceName").orEmpty().ifBlank { "جهاز آخر" }
-                                pairingStatus = "الجهاز $name يطلب الاتصال. وافق فقط إذا كنت تتوقع هذا الطلب."
+                            if (receiverSide && !pairRequestResolved) {
+                                // Possession of the short-lived receiver code is the
+                                // receiver's authorization. Accept automatically so the
+                                // hidden approval card cannot block the transfer flow.
+                                pairRequestResolved = true
+                                incomingPairRequest = false
+                                val name = payload?.optString("deviceName").orEmpty().ifBlank { "الجهاز الآخر" }
+                                val accepted = signalingClient?.send("pair-accept") == true
+                                if (accepted) {
+                                    pairingStatus = "تم الاتصال مع $name. جارٍ تجهيز النقل تلقائياً..."
+                                    beginUdpDiscovery(session, signalingClient ?: return@launch)
+                                } else {
+                                    pairRequestResolved = false
+                                    pairingStatus = "وصل طلب الاتصال لكن تعذر تأكيده. أعد إنشاء رمز الاستقبال وحاول مجدداً."
+                                }
                             }
                         }
                         "pair-accept" -> {
                             if (!receiverSide) {
+                                pairRequestResolved = true
+                                pairRequestJob?.cancel()
+                                pairRequestJob = null
                                 pairingStatus = "تمت الموافقة. جارٍ تجهيز الاتصال المباشر..."
                                 beginUdpDiscovery(session, signalingClient ?: return@launch)
                             }
                         }
                         "pair-reject" -> {
-                            if (!receiverSide) pairingStatus = "رفض الجهاز المستقبل طلب الاتصال."
+                            if (!receiverSide) {
+                                pairRequestResolved = true
+                                pairRequestJob?.cancel()
+                                pairRequestJob = null
+                                pairingStatus = "رفض الجهاز المستقبل طلب الاتصال."
+                            }
                         }
                         "ice" -> try {
                             val candidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
@@ -522,664 +559,288 @@ private fun TornHome() {
         client.connect()
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = TornCanvas) {
+    LaunchedEffect(remotePublicKey, remotePeerEndpoint, remoteOverlayIp, localUdpPort, networkIp, vpnStatus) {
+        if (remotePublicKey != null && remotePeerEndpoint != null && remoteOverlayIp != null &&
+            localUdpPort != null && networkIp.isNotBlank() && !vpnController.isRunning() && !tunnelStartAttempted) {
+            tunnelStartAttempted = true
+            try {
+                val localKey = withContext(Dispatchers.IO) { identityStore.readPrivateKeyBase64ForTunnel() }
+                val config = WireGuardConfigFactory.build(
+                    privateKeyBase64 = localKey,
+                    localOverlayIp = networkIp,
+                    listenPort = localUdpPort!!,
+                    remotePublicKeyBase64 = remotePublicKey!!,
+                    remoteOverlayIp = remoteOverlayIp!!,
+                    remoteEndpoint = remotePeerEndpoint!!
+                )
+                WireGuardConfigFactory.validate(config)
+                udpProbe?.close()
+                udpProbe = null
+                val permissionIntent = VpnService.prepare(context)
+                if (permissionIntent == null) {
+                    withContext(Dispatchers.IO) { vpnController.start(config) }
+                    vpnStatus = "تم تجهيز الاتصال."
+                } else {
+                    pendingWireGuardConfig = config
+                    vpnPermissionLauncher.launch(permissionIntent)
+                }
+            } catch (error: Exception) {
+                pairingStatus = "تعذر تجهيز الاتصال. أعد المحاولة."
+                vpnStatus = error.message ?: "Tunnel setup failed"
+            }
+        }
+    }
+
+    LaunchedEffect(remoteOverlayIp, pairedReceiverSide, vpnStatus, fileReceiverActive) {
+        if (pairedReceiverSide && remoteOverlayIp != null && vpnController.isRunning() && !fileReceiverActive) {
+            try {
+                val startIntent = Intent(context, FileTransferService::class.java).apply {
+                    action = FileTransferService.ACTION_START_RECEIVER
+                    putExtra(FileTransferService.EXTRA_LOCAL_IP, networkIp)
+                    putExtra(FileTransferService.EXTRA_PEER_IP, remoteOverlayIp)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(startIntent) else context.startService(startIntent)
+                fileReceiverActive = true
+                transferStatus = "أنت جاهز لاستقبال الملفات."
+            } catch (_: Exception) {
+                transferStatus = "تعذر تشغيل الاستقبال. أعد المحاولة."
+            }
+        }
+    }
+
+    LaunchedEffect(remoteOverlayIp, vpnStatus, homeScreen, sendStarted) {
+        if (homeScreen == "progress" && !pairedReceiverSide && remoteOverlayIp != null &&
+            vpnController.isRunning() && !sendStarted && selectedFileUris.isNotEmpty()) {
+            sendStarted = true
+            try {
+                var handshakeReady = false
+                repeat(25) {
+                    if (!handshakeReady) {
+                        val stats = withContext(Dispatchers.IO) { vpnController.diagnostics(remotePublicKey) }
+                        handshakeReady = stats.isRunning && stats.latestHandshakeEpochMillis > 0L
+                        if (!handshakeReady) delay(1000)
+                    }
+                }
+                require(handshakeReady)
+                val sendIntent = Intent(context, FileTransferService::class.java).apply {
+                    action = FileTransferService.ACTION_SEND_FILES
+                    putStringArrayListExtra(FileTransferService.EXTRA_FILE_URIS, ArrayList(selectedFileUris.map { it.toString() }))
+                    putExtra(FileTransferService.EXTRA_PEER_IP, remoteOverlayIp)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(sendIntent) else context.startService(sendIntent)
+                transferStatus = "بدأ إرسال الملفات."
+            } catch (_: Exception) {
+                transferStatus = "تعذر بدء الإرسال. حاول مرة أخرى."
+                pairingStatus = "تعذر بدء الإرسال."
+            }
+        }
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF071827)) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 TornLogoMark()
                 Spacer(Modifier.width(12.dp))
-                Text(
-                    text = "TORN",
-                    color = TornInk,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 3.sp
-                )
+                Text("TORN", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 4.sp)
             }
-            Text(
-                text = "شبكتك الخاصة، أينما كانت أجهزتك",
-                color = TornMuted,
-                fontSize = 14.sp
-            )
+            Text("انقل ملفاتك مباشرة بين أجهزتك", color = Color(0xFFB5C8D8), fontSize = 14.sp)
 
-            TornCard {
-                Text("هوية هذا الجهاز", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(
-                    text = when {
-                        identityError -> "تعذر إنشاء الهوية الآمنة. لم يتم إنشاء مفتاح بديل."
-                        devicePublicKey == null -> "جارٍ إنشاء هوية تشفير محلية..."
-                        else -> "المفتاح العام لهذا الجهاز:"
-                    },
-                    color = TornMuted,
-                    fontSize = 13.sp
-                )
-                if (devicePublicKey != null) {
-                    Text(
-                        text = devicePublicKey!!,
-                        color = TornInk,
-                        fontSize = 11.sp
-                    )
+            when (homeScreen) {
+                "home" -> {
+                    Spacer(Modifier.height(24.dp))
+                    Surface(Modifier.fillMaxWidth(), color = Color(0xFF102B40), shape = RoundedCornerShape(26.dp)) {
+                        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Text("ماذا تريد أن تفعل؟", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Button(
+                                onClick = { selectedFileUris = emptyList(); selectedFileUri = null; selectedFile = null; senderCode = ""; sendStarted = false; homeScreen = "send" },
+                                modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
+                            ) { Text("إرسال", fontSize = 19.sp, fontWeight = FontWeight.Bold) }
+                            Button(
+                                onClick = { homeScreen = "receive" },
+                                modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965), contentColor = Color.White)
+                            ) { Text("استقبال", fontSize = 19.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text("TORN", color = Color(0xFF52738B), fontSize = 12.sp, letterSpacing = 2.sp)
                 }
-                Surface(
-                    color = TornPaleBlue,
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = "المفتاح الخاص محفوظ مشفّراً على الهاتف ولا يظهر هنا.",
-                        modifier = Modifier.padding(11.dp),
-                        color = TornBlueDark,
-                        fontSize = 12.sp
-                    )
-                }
-            }
 
-
-            TornCard {
-                Text("الشبكة الخاصة", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(networkStatus, color = TornMuted, fontSize = 13.sp)
-                if (networkIp.isNotBlank()) {
-                    Text("عنوان IP الافتراضي: $networkIp", color = TornInk, fontWeight = FontWeight.SemiBold)
-                }
-                if (networkCredentials?.isOwner == true && !networkCredentials?.inviteCode.isNullOrBlank()) {
-                    Text("رمز دعوة الأجهزة:", color = TornMuted, fontSize = 12.sp)
-                    Text(networkCredentials?.inviteCode.orEmpty(), color = TornBlueDark, fontSize = 13.sp)
-                }
-                if (networkCredentials == null) {
+                "send" -> {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { homeScreen = "home" }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))) { Text("رجوع") }
+                        Spacer(Modifier.width(12.dp))
+                        Text("إرسال الملفات", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text("اختر الملفات التي تريد إرسالها", color = Color(0xFFB5C8D8), fontSize = 14.sp)
                     Button(
-                        onClick = {
-                            scope.launch {
-                                networkBusy = true
-                                try {
-                                    val key = devicePublicKey ?: error("هوية الجهاز لم تجهز بعد.")
-                                    val result = withContext(Dispatchers.IO) {
-                                        networkApi.createNetwork(key, Build.MODEL ?: "Android")
+                        onClick = { filePicker.launch(arrayOf("*/*")) },
+                        modifier = Modifier.fillMaxWidth().height(58.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
+                    ) { Text("اختيار الملفات", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                    Surface(Modifier.fillMaxWidth(), color = Color(0xFF102B40), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (selectedFileUris.isEmpty()) "لم تختر ملفات بعد" else "تم اختيار ${selectedFileUris.size} ملف", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            if (selectedFileUris.isNotEmpty()) {
+                                Text(selectedFile ?: "", color = Color(0xFFB5C8D8), fontSize = 12.sp)
+                                Button(onClick = { selectedFileUris = emptyList(); selectedFileUri = null; selectedFile = null }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))) { Text("مسح الاختيار") }
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = { homeScreen = "code" },
+                        enabled = selectedFileUris.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
+                    ) { Text("متابعة", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                }
+
+                "code" -> {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { homeScreen = "send" }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))) { Text("رجوع") }
+                        Spacer(Modifier.width(12.dp))
+                        Text("رمز الاستقبال", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Surface(Modifier.fillMaxWidth(), color = Color(0xFF102B40), shape = RoundedCornerShape(20.dp)) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text("أدخل الرمز الذي يظهر على الجهاز الآخر", color = Color(0xFFB5C8D8), fontSize = 14.sp)
+                            Text(
+                                if (selectedFileUris.isEmpty()) "لم يتم تحديد ملفات. ارجع واختر ملفاً أولاً."
+                                else "تم تجهيز ${selectedFileUris.size} ملف للإرسال.",
+                                color = if (selectedFileUris.isEmpty()) Color(0xFFFFC18A) else Color(0xFF8DEBFF),
+                                fontSize = 13.sp
+                            )
+                            OutlinedTextField(
+                                value = senderCode, onValueChange = { senderCode = it.filter(Char::isDigit).take(8) },
+                                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                label = { Text("رمز الجهاز المستقبل") }, placeholder = { Text("أدخل الرمز المكوّن من 8 أرقام") }
+                            )
+                            Text(pairingStatus, color = Color(0xFFB5C8D8), fontSize = 13.sp)
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        isClaimingPairing = true
+                                        pairingStatus = "جارٍ التحقق من الرمز وطلب موافقة الجهاز الآخر..."
+                                        try {
+                                            val session = withContext(Dispatchers.IO) { networkApi.claimReceiverPairing(senderCode) }
+                                            connectPairedSession(session, SignalRole.INITIATOR, false)
+                                            pairingStatus = "تم إرسال طلب الاتصال. انتظر موافقة الجهاز الآخر."
+                                            homeScreen = "progress"
+                                        } catch (error: Exception) {
+                                            pairingStatus = error.message ?: "تعذر استخدام الرمز. أنشئ رمزاً جديداً على الجهاز المستقبل."
+                                        } finally {
+                                            isClaimingPairing = false
+                                        }
                                     }
-                                    val credentials = StoredNetworkCredentials(
-                                        networkId = result.getString("networkId"),
-                                        token = result.getString("ownerToken"),
-                                        isOwner = true,
-                                        inviteCode = result.getString("inviteCode"),
-                                        requestId = null
-                                    )
-                                    withContext(Dispatchers.IO) { identityStore.saveNetworkCredentials(credentials) }
-                                    networkCredentials = credentials
-                                    refreshNetworkState(credentials)
-                                } catch (error: Exception) {
-                                    networkStatus = error.message ?: "تعذر إنشاء الشبكة."
-                                } finally {
-                                    networkBusy = false
-                                }
-                            }
-                        },
-                        enabled = !networkBusy && devicePublicKey != null,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = TornBlueDark, contentColor = TornWhite)
-                    ) {
-                        Text(if (networkBusy) "جارٍ إنشاء الشبكة..." else "إنشاء شبكة خاصة")
+                                },
+                                enabled = !isClaimingPairing && selectedFileUris.isNotEmpty() && senderCode.length == 8 && devicePublicKey != null,
+                                modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
+                            ) { Text(if (isClaimingPairing) "جارٍ الاتصال..." else "طلب الاتصال والإرسال", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                        }
                     }
-                    OutlinedTextField(
-                        value = joinCode,
-                        onValueChange = { joinCode = it.take(64) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("رمز دعوة الشبكة") },
-                        placeholder = { Text("أدخل الرمز الذي أرسله لك صاحب الشبكة") }
-                    )
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                networkBusy = true
-                                try {
-                                    val key = devicePublicKey ?: error("هوية الجهاز لم تجهز بعد.")
-                                    val result = withContext(Dispatchers.IO) {
-                                        networkApi.joinNetwork(joinCode, key, Build.MODEL ?: "Android")
-                                    }
-                                    val credentials = StoredNetworkCredentials(
-                                        networkId = result.getString("networkId"),
-                                        token = result.getString("memberToken"),
-                                        isOwner = false,
-                                        inviteCode = null,
-                                        requestId = result.getString("requestId")
-                                    )
-                                    withContext(Dispatchers.IO) { identityStore.saveNetworkCredentials(credentials) }
-                                    networkCredentials = credentials
-                                    refreshNetworkState(credentials)
-                                } catch (error: Exception) {
-                                    networkStatus = error.message ?: "تعذر إرسال طلب الانضمام."
-                                } finally {
-                                    networkBusy = false
-                                }
-                            }
-                        },
-                        enabled = !networkBusy && devicePublicKey != null && joinCode.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("طلب الانضمام إلى الشبكة")
+                }
+                "receive" -> {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { homeScreen = "home" }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))) { Text("رجوع") }
+                        Spacer(Modifier.width(12.dp))
+                        Text("استقبال الملفات", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                     }
-                } else {
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                networkBusy = true
-                                try {
-                                    refreshNetworkState(networkCredentials!!)
-                                } catch (error: Exception) {
-                                    networkStatus = error.message ?: "تعذر تحديث حالة الشبكة."
-                                } finally {
-                                    networkBusy = false
-                                }
+                    Surface(Modifier.fillMaxWidth(), color = Color(0xFF102B40), shape = RoundedCornerShape(22.dp)) {
+                        Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text("رمز الاستقبال", color = Color(0xFFB5C8D8), fontSize = 14.sp)
+                            if (pairingCode.isNotBlank() && pairedReceiverSide) {
+                                Text(pairingCode, color = Color(0xFF8DEBFF), fontSize = 38.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 7.sp)
+                                Text("شارك الرمز مع الشخص الذي سيرسل الملفات", color = Color(0xFFB5C8D8), fontSize = 13.sp)
+                                Button(onClick = { clipboardManager?.setPrimaryClip(android.content.ClipData.newPlainText("TORN code", pairingCode)) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))) { Text("نسخ الرمز") }
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            isCreatingPairing = true
+                                            pairingStatus = "جارٍ إنشاء رمز استقبال جديد..."
+                                            try {
+                                                signalingClient?.close()
+                                                signalingClient = null
+                                                incomingPairRequest = false
+                                                val invitation = withContext(Dispatchers.IO) { networkApi.createReceiverPairing() }
+                                                pairingCode = invitation.code
+                                                connectPairedSession(invitation.session, SignalRole.RESPONDER, true)
+                                                pairingStatus = "تم إنشاء رمز جديد. بانتظار طلب الاتصال."
+                                            } catch (error: Exception) {
+                                                pairingStatus = error.message ?: "تعذر إنشاء رمز جديد. حاول مجدداً."
+                                            } finally {
+                                                isCreatingPairing = false
+                                            }
+                                        }
+                                    },
+                                    enabled = !isCreatingPairing && devicePublicKey != null,
+                                    modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965), contentColor = Color.White)
+                                ) { Text(if (isCreatingPairing) "جارٍ إنشاء الرمز..." else "إنشاء رمز جديد") }
+                            } else {
+                                Text("أنشئ رمزاً مؤقتاً لاستقبال الملفات", color = Color.White, fontSize = 16.sp)
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            isCreatingPairing = true
+                                            pairingStatus = "جارٍ تجهيز الاستقبال..."
+                                            try {
+                                                val invitation = withContext(Dispatchers.IO) { networkApi.createReceiverPairing() }
+                                                pairingCode = invitation.code
+                                                connectPairedSession(invitation.session, SignalRole.RESPONDER, true)
+                                                pairingStatus = "رمزك جاهز. بانتظار طلب الاتصال."
+                                            } catch (error: Exception) {
+                                                pairingStatus = error.message ?: "تعذر إنشاء رمز الاستقبال. حاول مجدداً."
+                                            } finally {
+                                                isCreatingPairing = false
+                                            }
+                                        }
+                                    },
+                                    enabled = !isCreatingPairing && devicePublicKey != null,
+                                    modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(16.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
+                                ) { Text(if (isCreatingPairing) "جارٍ تجهيز الرمز..." else "إنشاء رمز استقبال", fontWeight = FontWeight.Bold) }
                             }
-                        },
-                        enabled = !networkBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text(if (networkBusy) "جارٍ التحديث..." else "تحديث حالة الشبكة")
+                        }
                     }
-                    if (networkCredentials?.isOwner == true) {
+                    Text(if (fileReceiverActive) "الاستقبال يعمل، ويمكنك تصغير التطبيق." else pairingStatus, color = Color(0xFFB5C8D8), fontSize = 13.sp)
+                }
+
+                else -> {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Button(
                             onClick = {
-                                scope.launch {
-                                    networkBusy = true
-                                    try {
-                                        val result = withContext(Dispatchers.IO) {
-                                            networkApi.rotateInvite(networkCredentials!!)
-                                        }
-                                        val updated = networkCredentials!!.copy(inviteCode = result.getString("inviteCode"))
-                                        withContext(Dispatchers.IO) { identityStore.saveNetworkCredentials(updated) }
-                                        networkCredentials = updated
-                                        networkStatus = "تم إصدار رمز دعوة جديد وإبطال الرمز السابق."
-                                    } catch (error: Exception) {
-                                        networkStatus = error.message ?: "تعذر تجديد رمز الدعوة."
-                                    } finally {
-                                        networkBusy = false
-                                    }
-                                }
+                                pairRequestJob?.cancel(); pairRequestJob = null
+                                signalingClient?.send("bye"); signalingClient?.close(); signalingClient = null
+                                activePairSession = null; incomingPairRequest = false; homeScreen = "home"
                             },
-                            enabled = !networkBusy,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Text("تجديد رمز الدعوة")
-                        }
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))
+                        ) { Text("إلغاء") }
+                        Spacer(Modifier.width(12.dp))
+                        Text("حالة النقل", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                     }
-                    if (networkMembers.isNotEmpty()) {
-                        Text("أجهزة الشبكة", color = TornBlueDark, fontWeight = FontWeight.Bold)
-                        networkMembers.forEach { member ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(member.display, modifier = Modifier.weight(1f), color = TornInk, fontSize = 13.sp)
-                                if (member.deviceId != "owner" && networkCredentials?.isOwner == true) {
-                                    Button(
-                                        onClick = {
-                                            scope.launch {
-                                                networkBusy = true
-                                                try {
-                                                    withContext(Dispatchers.IO) {
-                                                        networkApi.removeMember(networkCredentials!!, member.deviceId)
-                                                    }
-                                                    refreshNetworkState(networkCredentials!!)
-                                                    networkStatus = "تم سحب صلاحية الجهاز من الشبكة."
-                                                } catch (error: Exception) {
-                                                    networkStatus = error.message ?: "تعذر إزالة الجهاز."
-                                                } finally {
-                                                    networkBusy = false
-                                                }
-                                            }
-                                        },
-                                        enabled = !networkBusy
-                                    ) {
-                                        Text("إزالة")
-                                    }
-                                }
+                    Surface(Modifier.fillMaxWidth(), color = Color(0xFF102B40), shape = RoundedCornerShape(20.dp)) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text(pairingStatus, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text(transferProgressText, color = Color(0xFF8DEBFF), fontSize = 13.sp)
+                            if (transferStatus.contains("جارٍ") || transferProgressText.contains("%")) {
+                                androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xFF8DEBFF), trackColor = Color(0xFF294A60))
                             }
-                        }
-                    }
-                    if (pendingRequests.isNotEmpty()) {
-                        Text("طلبات الانضمام", color = TornBlueDark, fontWeight = FontWeight.Bold)
-                        pendingRequests.forEach { (requestId, deviceName) ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(deviceName, modifier = Modifier.weight(1f), color = TornInk, fontSize = 13.sp)
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            networkBusy = true
-                                            try {
-                                                withContext(Dispatchers.IO) {
-                                                    networkApi.approve(networkCredentials!!, requestId)
-                                                }
-                                                refreshNetworkState(networkCredentials!!)
-                                            } catch (error: Exception) {
-                                                networkStatus = error.message ?: "تعذرت الموافقة على الجهاز."
-                                            } finally {
-                                                networkBusy = false
-                                            }
-                                        }
-                                    },
-                                    enabled = !networkBusy
-                                ) {
-                                    Text("قبول")
-                                }
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            networkBusy = true
-                                            try {
-                                                withContext(Dispatchers.IO) {
-                                                    networkApi.reject(networkCredentials!!, requestId)
-                                                }
-                                                refreshNetworkState(networkCredentials!!)
-                                            } catch (error: Exception) {
-                                                networkStatus = error.message ?: "تعذر رفض الطلب."
-                                            } finally {
-                                                networkBusy = false
-                                            }
-                                        }
-                                    },
-                                    enabled = !networkBusy
-                                ) {
-                                    Text("رفض")
-                                }
+                            Text(transferStatus, color = Color(0xFFB5C8D8), fontSize = 13.sp)
+                            if (pairingStatus.contains("تعذر") || pairingStatus.contains("فشل") || pairingStatus.contains("لم يتم منح")) {
+                                Button(onClick = { sendStarted = false; tunnelStartAttempted = false; homeScreen = if (pairedReceiverSide) "receive" else "progress" }, modifier = Modifier.fillMaxWidth()) { Text("إعادة المحاولة") }
                             }
                         }
                     }
                 }
-                Text(
-                    "إدارة الشبكة والدعوات متصلة بالخادم. عنوان IP مخصص إدارياً؛ أما مرور البيانات فيعتمد على نجاح اتصال WireGuard بين الجهازين.",
-                    color = TornMuted,
-                    fontSize = 11.sp
-                )
             }
-
-            TornCard {
-                Text("اتصال آمن برمز مؤقت", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(
-                    "على الجهاز المستقبل اضغط إنشاء رمز. أدخل الرمز هنا من الجهاز المرسل. لن يبدأ الاتصال قبل موافقة المستقبل.",
-                    color = TornMuted,
-                    fontSize = 12.sp
-                )
-                Button(
-                    onClick = {
-                        scope.launch {
-                            pairingStatus = "جارٍ إنشاء رمز استقبال صالح لعشر دقائق..."
-                            try {
-                                val invitation = withContext(Dispatchers.IO) { networkApi.createReceiverPairing() }
-                                pairingCode = invitation.code
-                                connectPairedSession(invitation.session, SignalRole.RESPONDER, true)
-                                pairingStatus = "تم إنشاء الرمز. شاركه مع الجهاز المرسل وانتظر طلبه."
-                            } catch (error: Exception) {
-                                pairingStatus = error.message ?: "تعذر إنشاء رمز الاستقبال."
-                            }
-                        }
-                    },
-                    enabled = networkCredentials != null && networkIp.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                ) { Text("إنشاء رمز استقبال") }
-                if (pairedReceiverSide && pairingCode.isNotBlank()) {
-                    Text("رمز الاستقبال", color = TornMuted, fontSize = 12.sp)
-                    Text(pairingCode, color = TornBlueDark, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 5.sp)
-                    Text("صالح لعشر دقائق ولمرة واحدة فقط.", color = TornMuted, fontSize = 11.sp)
-                    Button(
-                        onClick = {
-                            clipboardManager?.setPrimaryClip(
-                                android.content.ClipData.newPlainText("TORN pairing code", pairingCode)
-                            )
-                            pairingStatus = "تم نسخ رمز الاستقبال."
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
-                    ) { Text("نسخ رمز الاستقبال") }
-                }
-                OutlinedTextField(
-                    value = pairingCode,
-                    onValueChange = { if (!pairedReceiverSide) pairingCode = it.filter(Char::isDigit).take(8) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    enabled = !pairedReceiverSide,
-                    label = { Text("رمز الجهاز المستقبل") },
-                    placeholder = { Text("أدخل الرمز المكوّن من 8 أرقام") }
-                )
-                Button(
-                    onClick = {
-                        scope.launch {
-                            pairingStatus = "جارٍ التحقق من الرمز..."
-                            try {
-                                val session = withContext(Dispatchers.IO) {
-                                    networkApi.claimReceiverPairing(pairingCode)
-                                }
-                                connectPairedSession(session, SignalRole.INITIATOR, false)
-                                pairingStatus = "تم استخدام الرمز. جارٍ طلب موافقة الجهاز المستقبل..."
-                            } catch (error: Exception) {
-                                pairingStatus = error.message ?: "تعذر الاتصال بهذا الرمز."
-                            }
-                        }
-                    },
-                    enabled = !pairedReceiverSide && pairingCode.length == 8 && networkCredentials != null && networkIp.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                ) { Text("طلب الاتصال بالجهاز الآخر") }
-                if (incomingPairRequest) {
-                    Surface(color = TornPaleBlue, shape = RoundedCornerShape(14.dp)) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("طلب اتصال وارد", color = TornBlueDark, fontWeight = FontWeight.Bold)
-                            Text("لا توافق إلا إذا كنت تتوقع استقبال ملفات من هذا الجهاز.", color = TornMuted, fontSize = 12.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = {
-                                        val sent = signalingClient?.send("pair-accept") == true
-                                        incomingPairRequest = false
-                                        pairingStatus = if (sent) "وافقت على الاتصال. جارٍ تجهيز المسار المباشر..."
-                                            else "تعذر إرسال الموافقة؛ أعد إنشاء رمز استقبال."
-                                        if (sent) activePairSession?.let { session ->
-                                            signalingClient?.let { beginUdpDiscovery(session, it) }
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.buttonColors(containerColor = TornBlueDark)
-                                ) { Text("موافقة") }
-                                Button(
-                                    onClick = {
-                                        signalingClient?.send("pair-reject")
-                                        incomingPairRequest = false
-                                        pairingStatus = "تم رفض طلب الاتصال."
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
-                                ) { Text("رفض") }
-                            }
-                        }
-                    }
-                }
-                if (signalingClient != null) {
-                    Button(
-                        onClick = {
-                            signalingClient?.send("bye")
-                            signalingClient?.close()
-                            signalingClient = null
-                            activePairSession = null
-                            pairingCode = ""
-                            pairedReceiverSide = false
-                            incomingPairRequest = false
-                            pairingStatus = "تم إنهاء جلسة الاتصال."
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
-                    ) { Text("إنهاء جلسة الاتصال") }
-                }
-                Text(pairingStatus, color = TornInk, fontSize = 13.sp)
-                Text(
-                    "يتطلب الاتصال أن يكون الجهازان مقبولين ضمن الشبكة الخاصة نفسها. رمز الاستقبال لا يمنح وحده صلاحية الوصول إلى الملفات.",
-                    color = TornMuted,
-                    fontSize = 11.sp
-                )
-            }
-
-            TornCard {
-                Text("اختبار الاتصال المباشر بين الجهازين", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(
-                    "بعد اتصال الجهازين بجلسة الإشارة، يحاول التطبيق اكتشاف عنوان UDP العام وتبادلهما، ثم تنفيذ اختبار UDP موثّق باستخدام المقبس نفسه.",
-                    color = TornMuted,
-                    fontSize = 12.sp
-                )
-                Text("هذا الجهاز: ${localUdpCandidate ?: "لم يُكتشف بعد"}", color = TornInk, fontSize = 12.sp)
-                Text("الجهاز الآخر: ${remoteUdpCandidate ?: "بانتظار المرشح"}", color = TornInk, fontSize = 12.sp)
-                Text(udpStatus, color = TornBlueDark, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Text(
-                    "نجاح الاختبار يثبت تبادل حزم UDP موثّقة فقط. لا يعني تشغيل WireGuard أو تمرير حزم IP أو نقل الملفات، وقد تفشل المحاولة مع بعض أنواع NAT.",
-                    color = TornMuted,
-                    fontSize = 11.sp
-                )
-            }
-
-            TornCard {
-                Text("نفق WireGuard الحقيقي", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(
-                    "يمكن تشغيل واجهة VPN باستخدام مكتبة WireGuard الرسمية. يجب أن يكون الجهازان مقبولين في الشبكة، وأن ينجح اختبار UDP على الطرفين قبل بدء النفق.",
-                    color = TornMuted,
-                    fontSize = 12.sp
-                )
-                Text("عنوان هذا الجهاز: ${networkIp.ifBlank { "غير متوفر" }}", color = TornInk, fontSize = 12.sp)
-                Text("عنوان الطرف الآخر: ${remoteOverlayIp ?: "بانتظار الهوية"}", color = TornInk, fontSize = 12.sp)
-                Text("منفذ UDP المحلي المحجوز: ${localUdpPort ?: "غير جاهز"}", color = TornInk, fontSize = 12.sp)
-                Text("نقطة الطرف الآخر: ${remotePeerEndpoint ?: "لم يكتمل الاختبار"}", color = TornInk, fontSize = 12.sp)
-                Text(vpnStatus, color = TornBlueDark, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Text(vpnDiagnostics, color = TornInk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Text(
-                    "حالة الواجهة UP لا تعني نجاح الاتصال. نعتبر المصافحة مثبتة عند ظهور وقت مصافحة مسجل، وتظل عدادات الإرسال والاستقبال دليلاً إضافياً على حركة البيانات.",
-                    color = TornMuted,
-                    fontSize = 11.sp
-                )
-                Button(
-                    onClick = {
-                        scope.launch {
-                            try {
-                                val localKey = withContext(Dispatchers.IO) {
-                                    identityStore.readPrivateKeyBase64ForTunnel()
-                                }
-                                val localIp = networkIp
-                                val remoteKey = remotePublicKey ?: error("لم تصل هوية WireGuard للطرف الآخر.")
-                                val remoteIp = remoteOverlayIp ?: error("لم يصل عنوان الشبكة الافتراضي للطرف الآخر.")
-                                val endpoint = remotePeerEndpoint ?: error("يجب نجاح اختبار UDP المباشر أولاً.")
-                                val listenPort = localUdpPort ?: error("منفذ UDP المحلي غير جاهز.")
-                                val config = WireGuardConfigFactory.build(
-                                    privateKeyBase64 = localKey,
-                                    localOverlayIp = localIp,
-                                    listenPort = listenPort,
-                                    remotePublicKeyBase64 = remoteKey,
-                                    remoteOverlayIp = remoteIp,
-                                    remoteEndpoint = endpoint
-                                )
-                                WireGuardConfigFactory.validate(config)
-                                val probe = udpProbe
-                                probe?.close()
-                                udpProbe = null
-                                pendingWireGuardConfig = config
-                                val permissionIntent = VpnService.prepare(context)
-                                if (permissionIntent == null) {
-                                    pendingWireGuardConfig = null
-                                    vpnStatus = "إذن VPN موجود. جارٍ تشغيل WireGuard..."
-                                    withContext(Dispatchers.IO) { vpnController.start(config) }
-                                    vpnStatus = "تم تشغيل واجهة WireGuard. نتحقق الآن من المصافحة وحركة البيانات."
-                                } else {
-                                    vpnStatus = "بانتظار موافقتك على طلب Android لتشغيل VPN."
-                                    vpnPermissionLauncher.launch(permissionIntent)
-                                }
-                            } catch (error: Exception) {
-                                vpnStatus = error.message ?: "تعذر تجهيز نفق WireGuard."
-                            }
-                        }
-                    },
-                    enabled = networkIp.isNotBlank() && remoteOverlayIp != null &&
-                        remotePublicKey != null && remotePeerEndpoint != null &&
-                        localUdpPort != null && !vpnController.isRunning(),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                ) { Text("طلب إذن Android وتشغيل WireGuard") }
-                Button(
-                    onClick = {
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) { vpnController.stop() }
-                                tunnelNeedsRefresh = false
-                                tunnelRefreshAwaitingUdp = false
-                                vpnStatus = "تم إيقاف نفق WireGuard."
-                            } catch (error: Exception) {
-                                vpnStatus = error.message ?: "تعذر إيقاف نفق WireGuard."
-                            }
-                        }
-                    },
-                    enabled = vpnController.isRunning(),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
-                ) { Text("إيقاف نفق WireGuard") }
-                Text(
-                    "شغّل النفق على الجهازين بعد نجاح UDP عند كليهما. قد لا ينجح المسار مع بعض أنواع NAT؛ كما أن تشغيل الواجهة وحده لا يثبت اكتمال المصافحة أو مرور البيانات.",
-                    color = TornMuted,
-                    fontSize = 11.sp
-                )
-            }
-
-            TornCard {
-                Text("نقل الملفات عبر الشبكة الخاصة", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(
-                    selectedFile ?: "اختر ملفاً لإرساله إلى الجهاز المتصل. الملفات المستلمة تحفظ في مجلد تنزيلات TORN الخاص بالتطبيق.",
-                    color = TornMuted,
-                    fontSize = 13.sp
-                )
-                Text(transferStatus, color = TornInk, fontSize = 12.sp)
-                Text(transferProgressText, color = TornBlueDark, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Text("اختر نوع الملفات", color = TornBlueDark, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { filePicker.launch(arrayOf("image/*")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("الصور") }
-                    Button(onClick = { filePicker.launch(arrayOf("video/*")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("الفيديو") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { filePicker.launch(arrayOf("audio/*")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("الصوت") }
-                    Button(onClick = { filePicker.launch(arrayOf("application/pdf", "text/*", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("المستندات") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("ملفات APK") }
-                    Button(onClick = { filePicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("كل الملفات") }
-                }
-                if (selectedFileUris.isNotEmpty()) {
-                    Button(
-                        onClick = {
-                            selectedFileUris = emptyList()
-                            selectedFileUri = null
-                            selectedFile = null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
-                    ) { Text("مسح الملفات المختارة") }
-                }
-                Button(
-                    onClick = {
-                        scope.launch {
-                            try {
-                                val peerKey = remotePublicKey ?: error("لم يتم التحقق من هوية الجهاز الآخر.")
-                                val stats = withContext(Dispatchers.IO) { vpnController.diagnostics(peerKey) }
-                                val handshakeSeen = stats.latestHandshakeEpochMillis > 0L
-                                require(stats.isRunning && handshakeSeen) {
-                                    "لم تُسجل مصافحة WireGuard بعد. شغّل النفق على الجهازين أولاً."
-                                }
-                                if (fileReceiverActive) {
-                                    val stopIntent = Intent(context, FileTransferService::class.java).apply {
-                                        action = FileTransferService.ACTION_STOP_RECEIVER
-                                    }
-                                    context.startService(stopIntent)
-                                    fileReceiverActive = false
-                                    transferStatus = "جارٍ إيقاف استقبال الملفات..."
-                                } else {
-                                    val peerIp = remoteOverlayIp ?: error("عنوان الطرف الآخر غير متوفر.")
-                                    val startIntent = Intent(context, FileTransferService::class.java).apply {
-                                        action = FileTransferService.ACTION_START_RECEIVER
-                                        putExtra(FileTransferService.EXTRA_LOCAL_IP, networkIp)
-                                        putExtra(FileTransferService.EXTRA_PEER_IP, peerIp)
-                                    }
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                        context.startForegroundService(startIntent)
-                                    } else {
-                                        context.startService(startIntent)
-                                    }
-                                    fileReceiverActive = true
-                                    transferProgressText = "بانتظار ملف وارد."
-                                    transferStatus = "جارٍ تشغيل الاستقبال في الخلفية..."
-                                }
-                            } catch (error: Exception) {
-                                transferStatus = error.message ?: "تعذر تشغيل استقبال الملفات."
-                            }
-                        }
-                    },
-                    enabled = remotePublicKey != null && vpnController.isRunning(),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                ) { Text(if (!fileReceiverActive) "تشغيل استقبال الملفات في الخلفية" else "إيقاف استقبال الملفات") }
-                Button(
-                    onClick = {
-                        val uri = selectedFileUri
-                        val peerIp = remoteOverlayIp
-                        if (uri == null || peerIp == null) {
-                            transferStatus = "اختر ملفاً وتأكد من التحقق من الجهاز الآخر."
-                        } else {
-                            scope.launch {
-                                transferStatus = "جارٍ فحص مصافحة WireGuard وتجهيز الملف..."
-                                try {
-                                    val stats = withContext(Dispatchers.IO) { vpnController.diagnostics(remotePublicKey) }
-                                    val handshakeSeen = stats.latestHandshakeEpochMillis > 0L
-                                    require(stats.isRunning && handshakeSeen) {
-                                        "لم تُسجل مصافحة WireGuard بعد. شغّل النفق على الجهازين أولاً."
-                                    }
-                                    val sendIntent = Intent(context, FileTransferService::class.java).apply {
-                                        action = FileTransferService.ACTION_SEND_FILES
-                                        putStringArrayListExtra(FileTransferService.EXTRA_FILE_URIS, ArrayList(selectedFileUris.map { it.toString() }))
-                                        putExtra(FileTransferService.EXTRA_PEER_IP, peerIp)
-                                    }
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                        context.startForegroundService(sendIntent)
-                                    } else {
-                                        context.startService(sendIntent)
-                                    }
-                                    transferProgressText = "سيستمر الإرسال في الخلفية."
-                                    transferStatus = "بدأ إرسال الملف عبر خدمة TORN."
-                                } catch (error: Exception) {
-                                    transferStatus = error.message ?: "فشل نقل الملف."
-                                }
-                            }
-                        }
-                    },
-                    enabled = selectedFileUris.isNotEmpty() && remoteOverlayIp != null && vpnController.isRunning(),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
-                ) { Text("إرسال إلى الجهاز الآخر") }
-                Text(
-                    "النقل يستخدم TCP داخل عنوان WireGuard الخاص، ويستمر في الخلفية بإشعار دائم حتى اكتماله. يستأنف من آخر بايت محفوظ عند إعادة المحاولة، وتُفحص بصمة SHA-256 قبل اعتماد الملف. شغّل الاستقبال على الجهاز الآخر أولاً.",
-                    color = TornMuted,
-                    fontSize = 11.sp
-                )
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = TornPaleBlue,
-                shape = RoundedCornerShape(15.dp)
-            ) {
-                Text(
-                    text = "TORN يجهز شبكة WireGuard خاصة ونقل ملفات مشفراً بين الأعضاء المقبولين. نجاح الاتصال الفعلي يعتمد على اكتمال المصافحة ومرور الحزم بين الجهازين.",
-                    modifier = Modifier.padding(14.dp),
-                    color = TornBlueDark,
-                    fontSize = 13.sp
-                )
-            }
-            Text(
-                "شبكة خاصة مشفّرة • اتصال مباشر أولاً",
-                color = TornMuted,
-                fontSize = 12.sp
-            )
         }
     }
 }

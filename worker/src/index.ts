@@ -5,7 +5,7 @@ interface Env {
 }
 
 type PeerRole = "sender" | "receiver";
-type SignalType = "offer" | "answer" | "ice" | "ready" | "reject" | "bye" | "pair-request" | "pair-accept" | "pair-reject";
+type SignalType = "offer" | "answer" | "ice" | "ready" | "reject" | "bye" | "pair-request" | "pair-accept" | "pair-reject" | "receiver-ready";
 
 type NetworkMember = { deviceId: string; deviceName: string; publicKey: string; ipAddress: string; tokenHash: string; joinedAt: number };
 type JoinRequest = { requestId: string; deviceName: string; publicKey: string; tokenHash: string; requestedAt: number; status: "pending" | "approved" | "rejected"; ipAddress?: string };
@@ -32,7 +32,7 @@ async function readJson(request: Request): Promise<Record<string, unknown> | nul
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const MAX_SIGNAL_BYTES = 64 * 1024;
 const ALLOWED_SIGNAL_TYPES = new Set<SignalType>([
-  "offer", "answer", "ice", "ready", "reject", "bye", "pair-request", "pair-accept", "pair-reject"
+  "offer", "answer", "ice", "ready", "reject", "bye", "pair-request", "pair-accept", "pair-reject", "receiver-ready"
 ]);
 
 function json(data: unknown, status = 200): Response {
@@ -360,6 +360,12 @@ export class TransferSession extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server, [role]);
     server.serializeAttachment({ role, connectedAt: Date.now() });
 
+    // Wait for the receiver app to confirm its WebSocket is open before
+    // delivering any queued consent request.
+    if (role === "receiver") {
+      await this.ctx.storage.put("receiver:ready", false);
+    }
+
     // ICE candidates may arrive before the other peer opens its WebSocket.
     // Replay the latest candidate from the opposite role on late connection.
     const oppositeRole: PeerRole = role === "sender" ? "receiver" : "sender";
@@ -561,6 +567,51 @@ export class TransferSession extends DurableObject<Env> {
       await this.ctx.storage.put(`ice:${role}`, payload);
     }
 
+    // The receiver explicitly announces that its client-side WebSocket is
+    // open. This avoids sending a queued prompt during the HTTP upgrade race.
+    if (parsed.type === "receiver-ready" && role === "receiver") {
+      await this.ctx.storage.put("receiver:ready", true);
+      const pending = await this.ctx.storage.get<unknown>("pending:pair-request");
+      const delivered = await this.ctx.storage.get<boolean>("pair-request:delivered");
+      if (pending !== undefined && !delivered) {
+        try {
+          socket.send(JSON.stringify({ type: "pair-request", from: "sender", payload: pending }));
+          await this.ctx.storage.put("pair-request:delivered", true);
+        } catch {
+          await this.ctx.storage.put("pair-request:delivered", false);
+        }
+      }
+      return;
+    }
+
+    // Keep the request until the receiver accepts/rejects it. Sender retries
+    // are deduplicated, and reconnecting receivers can receive it again.
+    if (parsed.type === "pair-request" && role === "sender") {
+      const delivered = await this.ctx.storage.get<boolean>("pair-request:delivered");
+      if (delivered) return;
+      await this.ctx.storage.put("pending:pair-request", payload);
+      const receiverReady = await this.ctx.storage.get<boolean>("receiver:ready");
+      if (receiverReady) {
+        const receivers = this.ctx.getWebSockets("receiver");
+        let sent = false;
+        for (const peer of receivers) {
+          try {
+            peer.send(JSON.stringify({ type: "pair-request", from: "sender", payload }));
+            sent = true;
+          } catch {
+            // Leave the request queued for a receiver reconnect.
+          }
+        }
+        await this.ctx.storage.put("pair-request:delivered", sent);
+      }
+      return;
+    }
+
+    if ((parsed.type === "pair-accept" || parsed.type === "pair-reject") && role === "receiver") {
+      await this.ctx.storage.delete("pending:pair-request");
+      await this.ctx.storage.delete("pair-request:delivered");
+    }
+
     for (const peer of this.ctx.getWebSockets(role === "sender" ? "receiver" : "sender")) {
       try {
         peer.send(envelope);
@@ -575,6 +626,10 @@ export class TransferSession extends DurableObject<Env> {
     if (role === "sender" || role === "receiver") {
       // Do not replay an endpoint that belonged to a closed socket after reconnect.
       await this.ctx.storage.delete(`ice:${role}`);
+      if (role === "receiver") {
+        await this.ctx.storage.put("receiver:ready", false);
+        await this.ctx.storage.put("pair-request:delivered", false);
+      }
     }
     try {
       socket.close();
