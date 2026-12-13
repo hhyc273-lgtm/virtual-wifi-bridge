@@ -1,6 +1,8 @@
 package com.virtualwifibridge
 
 import android.os.Bundle
+import android.app.Activity
+import android.net.VpnService
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -142,10 +144,37 @@ private fun TornHome() {
     var remoteUdpCandidate by remember { mutableStateOf<UdpCandidate?>(null) }
     var udpStatus by remember { mutableStateOf("بانتظار اتصال الجهازين بقناة الإشارة.") }
     var udpAttemptStarted by remember { mutableStateOf(false) }
+    var remotePeerEndpoint by remember { mutableStateOf<String?>(null) }
+    var localUdpPort by remember { mutableStateOf<Int?>(null) }
+    var remotePublicKey by remember { mutableStateOf<String?>(null) }
+    var remoteOverlayIp by remember { mutableStateOf<String?>(null) }
+    var vpnStatus by remember { mutableStateOf("نفق WireGuard غير مشغّل.") }
+    var pendingWireGuardConfig by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val identityStore = remember(context) { DeviceIdentityStore(context) }
     val networkApi = remember { NetworkApi() }
+    val vpnController = remember(context) { WireGuardTunnelController.get(context) }
     val scope = rememberCoroutineScope()
+
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val config = pendingWireGuardConfig
+        pendingWireGuardConfig = null
+        if (result.resultCode == Activity.RESULT_OK && config != null) {
+            scope.launch {
+                vpnStatus = "تم منح إذن VPN. جارٍ تشغيل WireGuard..."
+                try {
+                    withContext(Dispatchers.IO) { vpnController.start(config) }
+                    vpnStatus = "تم تشغيل واجهة WireGuard. نتحقق الآن من المصافحة وحركة البيانات."
+                } catch (error: Exception) {
+                    vpnStatus = error.message ?: "تعذر تشغيل نفق WireGuard."
+                }
+            }
+        } else {
+            vpnStatus = "لم يتم منح إذن VPN؛ لم يبدأ النفق."
+        }
+    }
 
     DisposableEffect(signalingClient) {
         onDispose { signalingClient?.close() }
@@ -163,7 +192,9 @@ private fun TornHome() {
         scope.launch {
             try {
                 val peer = withContext(Dispatchers.IO) { probe.connectTo(remote) }
-                udpStatus = "نجح تبادل UDP الموثّق مع الطرف الآخر ($peer). هذا ليس نفق VPN بعد."
+                remotePeerEndpoint = peer
+                localUdpPort = probe.localPort
+                udpStatus = "نجح تبادل UDP الموثّق مع الطرف الآخر ($peer). احتفظنا بمنفذ الجهاز لاستخدامه عند بدء WireGuard."
                 signalingStatus = "قناة الإشارة وUDP تعملان بين الجهازين."
             } catch (error: Exception) {
                 udpStatus = error.message ?: "فشل اختبار UDP المباشر."
@@ -177,6 +208,10 @@ private fun TornHome() {
         udpProbe = null
         localUdpCandidate = null
         remoteUdpCandidate = null
+        remotePeerEndpoint = null
+        localUdpPort = null
+        remotePublicKey = null
+        remoteOverlayIp = null
         udpAttemptStarted = false
         udpStatus = "جارٍ اكتشاف عنوان UDP مع إبقاء المقبس نفسه مفتوحاً..."
         scope.launch {
@@ -190,12 +225,55 @@ private fun TornHome() {
                 localUdpCandidate = result.second
                 val sent = client.send("ice", org.json.JSONObject()
                     .put("candidate", result.second.toString()).put("protocol", "udp"))
+                val localKey = devicePublicKey
+                val credentials = networkCredentials
+                if (localKey != null && credentials != null &&
+                    networkIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$"))) {
+                    client.send("ready", org.json.JSONObject()
+                        .put("networkId", credentials.networkId)
+                        .put("publicKey", localKey)
+                        .put("overlayIp", networkIp))
+                }
                 udpStatus = if (sent) "تم اكتشاف عنوان UDP وإرساله للطرف الآخر. بانتظار عنوانه..."
                     else "اكتُشف عنوان UDP لكن تعذر إرساله عبر قناة الإشارة."
                 startUdpAttemptIfReady(client)
             } catch (error: Exception) {
                 udpStatus = error.message ?: "تعذر اكتشاف عنوان UDP."
             }
+        }
+    }
+
+    suspend fun handleRemoteReady(payload: org.json.JSONObject?) {
+        val publicKey = payload?.optString("publicKey").orEmpty()
+        val overlayIp = payload?.optString("overlayIp").orEmpty()
+        val remoteNetworkId = payload?.optString("networkId").orEmpty()
+        val credentials = networkCredentials
+        if (credentials == null || remoteNetworkId != credentials.networkId) {
+            signalingStatus = "رفضنا هوية الطرف الآخر لأن الجهازين لا يعلنان الانتماء إلى الشبكة نفسها."
+            return
+        }
+        if (!publicKey.matches(Regex("^[A-Za-z0-9+/]{43}=$")) ||
+            !overlayIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$")) ||
+            overlayIp == networkIp) {
+            signalingStatus = "بيانات هوية WireGuard أو عنوان الطرف الآخر غير صالحة."
+            return
+        }
+        try {
+            val roster = withContext(Dispatchers.IO) { networkApi.getPeers(credentials) }
+            val peers = roster.optJSONArray("peers")
+            val registered = peers != null && (0 until peers.length()).any { index ->
+                val peer = peers.getJSONObject(index)
+                peer.optString("publicKey") == publicKey && peer.optString("ipAddress") == overlayIp
+            }
+            if (!registered || roster.optString("networkId") != credentials.networkId) {
+                signalingStatus = "رفضنا المفتاح والعنوان؛ الجهاز غير موجود ضمن أعضاء الشبكة المقبولين."
+                return
+            }
+            remotePublicKey = publicKey
+            remoteOverlayIp = overlayIp
+            signalingStatus = "تم التحقق من هوية WireGuard للطرف الآخر عبر سجل أعضاء الشبكة."
+        } catch (error: Exception) {
+            signalingStatus = error.message ?: "تعذر التحقق من عضوية الطرف الآخر."
         }
     }
 
@@ -595,7 +673,7 @@ private fun TornHome() {
                                                 } catch (error: Exception) {
                                                     udpStatus = error.message ?: "وصل عنوان UDP غير صالح."
                                                 }
-                                                "ready" -> signalingStatus = "وصلت إشارة اختبار من الجهاز الآخر."
+                                                "ready" -> handleRemoteReady(payload)
                                                 "bye" -> signalingStatus = "أنهى الجهاز الآخر جلسة الاتصال."
                                                 "reject" -> signalingStatus = "رفض الجهاز الآخر محاولة الاتصال."
                                                 else -> signalingStatus = "وصلت رسالة تفاوض $type."
@@ -657,8 +735,16 @@ private fun TornHome() {
                 }
                 Button(
                     onClick = {
-                        val sent = signalingClient?.send("ready") == true
-                        signalingStatus = if (sent) "أُرسلت إشارة اختبار للطرف الآخر." else "اتصل بالجلسة أولاً قبل إرسال الاختبار."
+                        val key = devicePublicKey
+                        if (key == null || !networkIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$"))) {
+                            signalingStatus = "يجب أن يكون الجهاز مقبولاً في الشبكة الخاصة أولاً حتى يشارك هويته الافتراضية."
+                        } else {
+                            val credentials = networkCredentials
+                            val sent = credentials != null && signalingClient?.send("ready", org.json.JSONObject()
+                                .put("networkId", credentials.networkId)
+                                .put("publicKey", key).put("overlayIp", networkIp)) == true
+                            signalingStatus = if (sent) "أُرسلت هوية WireGuard وعنوان الشبكة للطرف الآخر." else "اتصل بالجلسة أولاً قبل إرسال الهوية."
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = signalingClient != null,
@@ -690,6 +776,87 @@ private fun TornHome() {
             }
 
             TornCard {
+                Text("نفق WireGuard الحقيقي", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(
+                    "هذه أول خطوة لتشغيل واجهة VPN باستخدام مكتبة WireGuard الرسمية. يجب أن يكون الجهازان مقبولين في الشبكة، وأن ينجح اختبار UDP على الطرفين قبل بدء النفق.",
+                    color = TornMuted,
+                    fontSize = 12.sp
+                )
+                Text("عنوان هذا الجهاز: ${networkIp.ifBlank { "غير متوفر" }}", color = TornInk, fontSize = 12.sp)
+                Text("عنوان الطرف الآخر: ${remoteOverlayIp ?: "بانتظار الهوية"}", color = TornInk, fontSize = 12.sp)
+                Text("منفذ UDP المحلي المحجوز: ${localUdpPort ?: "غير جاهز"}", color = TornInk, fontSize = 12.sp)
+                Text("نقطة الطرف الآخر: ${remotePeerEndpoint ?: "لم يكتمل الاختبار"}", color = TornInk, fontSize = 12.sp)
+                Text(vpnStatus, color = TornBlueDark, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Button(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                val localKey = withContext(Dispatchers.IO) {
+                                    identityStore.readPrivateKeyBase64ForTunnel()
+                                }
+                                val localIp = networkIp
+                                val remoteKey = remotePublicKey ?: error("لم تصل هوية WireGuard للطرف الآخر.")
+                                val remoteIp = remoteOverlayIp ?: error("لم يصل عنوان الشبكة الافتراضي للطرف الآخر.")
+                                val endpoint = remotePeerEndpoint ?: error("يجب نجاح اختبار UDP المباشر أولاً.")
+                                val listenPort = localUdpPort ?: error("منفذ UDP المحلي غير جاهز.")
+                                val config = WireGuardConfigFactory.build(
+                                    privateKeyBase64 = localKey,
+                                    localOverlayIp = localIp,
+                                    listenPort = listenPort,
+                                    remotePublicKeyBase64 = remoteKey,
+                                    remoteOverlayIp = remoteIp,
+                                    remoteEndpoint = endpoint
+                                )
+                                WireGuardConfigFactory.validate(config)
+                                val probe = udpProbe
+                                probe?.close()
+                                udpProbe = null
+                                pendingWireGuardConfig = config
+                                val permissionIntent = VpnService.prepare(context)
+                                if (permissionIntent == null) {
+                                    pendingWireGuardConfig = null
+                                    vpnStatus = "إذن VPN موجود. جارٍ تشغيل WireGuard..."
+                                    withContext(Dispatchers.IO) { vpnController.start(config) }
+                                    vpnStatus = "تم تشغيل واجهة WireGuard. نتحقق الآن من المصافحة وحركة البيانات."
+                                } else {
+                                    vpnStatus = "بانتظار موافقتك على طلب Android لتشغيل VPN."
+                                    vpnPermissionLauncher.launch(permissionIntent)
+                                }
+                            } catch (error: Exception) {
+                                vpnStatus = error.message ?: "تعذر تجهيز نفق WireGuard."
+                            }
+                        }
+                    },
+                    enabled = networkIp.isNotBlank() && remoteOverlayIp != null &&
+                        remotePublicKey != null && remotePeerEndpoint != null &&
+                        localUdpPort != null && !vpnController.isRunning(),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("طلب إذن Android وتشغيل WireGuard") }
+                Button(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { vpnController.stop() }
+                                vpnStatus = "تم إيقاف نفق WireGuard."
+                            } catch (error: Exception) {
+                                vpnStatus = error.message ?: "تعذر إيقاف نفق WireGuard."
+                            }
+                        }
+                    },
+                    enabled = vpnController.isRunning(),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
+                ) { Text("إيقاف نفق WireGuard") }
+                Text(
+                    "شغّل النفق على الجهازين بعد نجاح UDP عند كليهما. قد لا ينجح المسار مع بعض أنواع NAT؛ كما أن تشغيل الواجهة وحده لا يثبت اكتمال المصافحة أو مرور البيانات.",
+                    color = TornMuted,
+                    fontSize = 11.sp
+                )
+            }
+
+            TornCard {
                 Text("ملفات الشبكة", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text(
                     selectedFile ?: "اختر ملفاً من هاتفك. النقل الفعلي عبر الشبكة سيُضاف في مرحلة لاحقة.",
@@ -709,33 +876,13 @@ private fun TornHome() {
                 }
             }
 
-            TornCard {
-                Text("الانضمام إلى شبكة", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                OutlinedTextField(
-                    value = joinCode,
-                    onValueChange = { joinCode = it.take(64) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("رمز الدعوة") },
-                    placeholder = { Text("سيُفعّل عند اكتمال نظام الشبكات") }
-                )
-                Button(
-                    onClick = { },
-                    enabled = false,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text("الانضمام — قيد التطوير")
-                }
-            }
-
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = TornPaleBlue,
                 shape = RoundedCornerShape(15.dp)
             ) {
                 Text(
-                    text = "تم تجهيز هوية هذا الجهاز. الاتصال بين الأجهزة ونفق الشبكة لم يُفعّلا بعد.",
+                    text = "تم تجهيز هوية الجهاز وإدارة الشبكة وتجربة الاتصال المباشر، وأُضيف تشغيل WireGuard بعد موافقة Android. اختبار المرور الفعلي بين الأجهزة ما زال مطلوباً.",
                     modifier = Modifier.padding(14.dp),
                     color = TornBlueDark,
                     fontSize = 13.sp

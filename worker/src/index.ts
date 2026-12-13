@@ -137,7 +137,7 @@ export default {
       return json({ networkId: match[1], memberToken, requestId: data.requestId, status: "pending" }, 201);
     }
 
-    const networkMatch = url.pathname.match(/^\/api\/networks\/([a-f0-9]{24})\/(members|approve|reject|status|rotate-invite|remove)$/);
+    const networkMatch = url.pathname.match(/^\/api\/networks\/([a-f0-9]{24})\/(members|peers|approve|reject|status|rotate-invite|remove)$/);
     if (networkMatch) {
       const [, networkId, action] = networkMatch;
       const stub = env.SESSIONS.getByName(`network-${networkId}`);
@@ -201,6 +201,7 @@ export class TransferSession extends DurableObject<Env> {
     if (url.pathname === "/network-create" && request.method === "POST") return this.createNetwork(request);
     if (url.pathname === "/join" && request.method === "POST") return this.joinNetwork(request);
     if (url.pathname === "/members" && request.method === "GET") return this.listMembers(request);
+    if (url.pathname === "/peers" && request.method === "GET") return this.listPeers(request);
     if (url.pathname === "/approve" && request.method === "POST") return this.approveRequest(request);
     if (url.pathname === "/reject" && request.method === "POST") return this.rejectRequest(request);
     if (url.pathname === "/status" && request.method === "GET") return this.memberStatus(request);
@@ -304,6 +305,21 @@ export class TransferSession extends DurableObject<Env> {
       networkId: record.networkId,
       members: record.members.map(({ tokenHash: _secret, ...member }) => member),
       pendingRequests: record.requests.filter(r => r.status === "pending").map(r => ({ requestId: r.requestId, deviceName: r.deviceName, publicKey: r.publicKey, requestedAt: r.requestedAt }))
+    });
+  }
+
+  private async listPeers(request: Request): Promise<Response> {
+    const record = await this.ctx.storage.get<NetworkRecord>("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    const token = bearer(request);
+    if (!token) return json({ error: "member_authorization_required" }, 403);
+    const tokenHash = await sha256Hex(token);
+    const isApprovedMember = record.members.some(member => safeEqual(member.tokenHash, tokenHash));
+    if (!isApprovedMember) return json({ error: "member_authorization_required" }, 403);
+    // Share only the public WireGuard roster with approved members; never expose bearer hashes.
+    return json({
+      networkId: record.networkId,
+      peers: record.members.map(({ publicKey, ipAddress }) => ({ publicKey, ipAddress }))
     });
   }
 

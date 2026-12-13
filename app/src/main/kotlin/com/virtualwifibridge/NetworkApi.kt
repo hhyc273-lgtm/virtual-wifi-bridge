@@ -30,6 +30,9 @@ class NetworkApi {
     fun getMembers(credentials: StoredNetworkCredentials): JSONObject =
         request("GET", "/api/networks/${credentials.networkId}/members", credentials.token)
 
+    fun getPeers(credentials: StoredNetworkCredentials): JSONObject =
+        request("GET", "/api/networks/${credentials.networkId}/peers", credentials.token)
+
     fun approve(credentials: StoredNetworkCredentials, requestId: String): JSONObject =
         request("POST", "/api/networks/${credentials.networkId}/approve", credentials.token,
             JSONObject().put("requestId", requestId))
