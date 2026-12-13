@@ -226,8 +226,11 @@ private fun TornHome() {
                 val sent = client.send("ice", org.json.JSONObject()
                     .put("candidate", result.second.toString()).put("protocol", "udp"))
                 val localKey = devicePublicKey
-                if (localKey != null && networkIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$"))) {
+                val credentials = networkCredentials
+                if (localKey != null && credentials != null &&
+                    networkIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$"))) {
                     client.send("ready", org.json.JSONObject()
+                        .put("networkId", credentials.networkId)
                         .put("publicKey", localKey)
                         .put("overlayIp", networkIp))
                 }
@@ -240,17 +243,38 @@ private fun TornHome() {
         }
     }
 
-    fun handleRemoteReady(payload: org.json.JSONObject?) {
+    suspend fun handleRemoteReady(payload: org.json.JSONObject?) {
         val publicKey = payload?.optString("publicKey").orEmpty()
         val overlayIp = payload?.optString("overlayIp").orEmpty()
-        if (!publicKey.matches(Regex("^[A-Za-z0-9+/]{43}=$")) ||
-            !overlayIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$"))) {
-            signalingStatus = "وصلت إشارة الطرف الآخر، لكن لم تصل هوية WireGuard وعنوان الشبكة المعتمدين."
+        val remoteNetworkId = payload?.optString("networkId").orEmpty()
+        val credentials = networkCredentials
+        if (credentials == null || remoteNetworkId != credentials.networkId) {
+            signalingStatus = "رفضنا هوية الطرف الآخر لأن الجهازين لا يعلنان الانتماء إلى الشبكة نفسها."
             return
         }
-        remotePublicKey = publicKey
-        remoteOverlayIp = overlayIp
-        signalingStatus = "تم استلام مفتاح WireGuard وعنوان الشبكة الافتراضي للطرف الآخر."
+        if (!publicKey.matches(Regex("^[A-Za-z0-9+/]{43}=$")) ||
+            !overlayIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$")) ||
+            overlayIp == networkIp) {
+            signalingStatus = "بيانات هوية WireGuard أو عنوان الطرف الآخر غير صالحة."
+            return
+        }
+        try {
+            val roster = withContext(Dispatchers.IO) { networkApi.getPeers(credentials) }
+            val peers = roster.optJSONArray("peers")
+            val registered = peers != null && (0 until peers.length()).any { index ->
+                val peer = peers.getJSONObject(index)
+                peer.optString("publicKey") == publicKey && peer.optString("ipAddress") == overlayIp
+            }
+            if (!registered || roster.optString("networkId") != credentials.networkId) {
+                signalingStatus = "رفضنا المفتاح والعنوان؛ الجهاز غير موجود ضمن أعضاء الشبكة المقبولين."
+                return
+            }
+            remotePublicKey = publicKey
+            remoteOverlayIp = overlayIp
+            signalingStatus = "تم التحقق من هوية WireGuard للطرف الآخر عبر سجل أعضاء الشبكة."
+        } catch (error: Exception) {
+            signalingStatus = error.message ?: "تعذر التحقق من عضوية الطرف الآخر."
+        }
     }
 
     suspend fun refreshNetworkState(credentials: StoredNetworkCredentials) {
@@ -715,7 +739,9 @@ private fun TornHome() {
                         if (key == null || !networkIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$"))) {
                             signalingStatus = "يجب أن يكون الجهاز مقبولاً في الشبكة الخاصة أولاً حتى يشارك هويته الافتراضية."
                         } else {
-                            val sent = signalingClient?.send("ready", org.json.JSONObject()
+                            val credentials = networkCredentials
+                            val sent = credentials != null && signalingClient?.send("ready", org.json.JSONObject()
+                                .put("networkId", credentials.networkId)
                                 .put("publicKey", key).put("overlayIp", networkIp)) == true
                             signalingStatus = if (sent) "أُرسلت هوية WireGuard وعنوان الشبكة للطرف الآخر." else "اتصل بالجلسة أولاً قبل إرسال الهوية."
                         }
