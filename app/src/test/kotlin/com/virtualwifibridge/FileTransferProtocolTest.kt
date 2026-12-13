@@ -10,6 +10,7 @@ class FileTransferProtocolTest {
     fun safeFileNameRemovesPathAndControlCharacters() {
         assertEquals("report final.pdf", FileTransferProtocol.safeFileName("../../report final.pdf"))
         assertEquals("TORN-received-file", FileTransferProtocol.safeFileName("////"))
+        assertEquals("TORN-received-file", FileTransferProtocol.safeFileName(".."))
     }
 
     @Test
