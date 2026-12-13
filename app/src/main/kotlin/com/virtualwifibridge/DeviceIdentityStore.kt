@@ -34,11 +34,20 @@ class DeviceIdentityStore(context: Context) {
     )
 
     @Synchronized
-    fun getOrCreatePublicKey(): String {
+    fun getOrCreatePublicKey(): String = loadOrCreateKeyPair().publicKey.toBase64()
+
+    /**
+     * Decrypts the device private key only for immediate in-memory tunnel setup.
+     * Callers must never log, persist, display, or transmit this value.
+     */
+    @Synchronized
+    fun readPrivateKeyBase64ForTunnel(): String =
+        loadOrCreateKeyPair().privateKey.toBase64()
+
+    private fun loadOrCreateKeyPair(): KeyPair {
         val savedIv = preferences.getString(KEY_IV, null)
         val savedCiphertext = preferences.getString(KEY_PRIVATE_KEY, null)
-
-        val keyPair = when {
+        return when {
             savedIv != null && savedCiphertext != null -> {
                 val privateKeyBase64 = decryptPrivateKey(
                     Base64.decode(savedCiphertext, Base64.NO_WRAP),
@@ -46,13 +55,10 @@ class DeviceIdentityStore(context: Context) {
                 )
                 KeyPair(Key.fromBase64(privateKeyBase64))
             }
-            savedIv == null && savedCiphertext == null -> {
+            savedIv == null && savedCiphertext == null ->
                 KeyPair().also { storePrivateKey(it.privateKey.toBase64()) }
-            }
             else -> error("بيانات هوية الجهاز غير مكتملة؛ لم يتم إنشاء هوية بديلة تلقائياً.")
         }
-
-        return keyPair.publicKey.toBase64()
     }
 
     private fun storePrivateKey(privateKeyBase64: String) {
