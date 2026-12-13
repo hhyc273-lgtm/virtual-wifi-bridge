@@ -130,6 +130,7 @@ private fun TornHome() {
     var selectedFile by remember { mutableStateOf<String?>(null) }
     var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
     var transferStatus by remember { mutableStateOf("نقل الملفات يتطلب مصافحة WireGuard ناجحة.") }
+    var transferProgressText by remember { mutableStateOf("لم يبدأ نقل ملف بعد.") }
     var fileServer by remember { mutableStateOf<FileTransferServer?>(null) }
     var devicePublicKey by remember { mutableStateOf<String?>(null) }
 
@@ -907,6 +908,7 @@ private fun TornHome() {
                     fontSize = 13.sp
                 )
                 Text(transferStatus, color = TornInk, fontSize = 12.sp)
+                Text(transferProgressText, color = TornBlueDark, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Button(
                     onClick = { filePicker.launch(arrayOf("*/*")) },
                     modifier = Modifier.fillMaxWidth(),
@@ -933,14 +935,24 @@ private fun TornHome() {
                                         override fun onStatus(message: String) {
                                             scope.launch { transferStatus = message }
                                         }
+                                        override fun onProgress(completedBytes: Long, totalBytes: Long) {
+                                            scope.launch {
+                                                val percent = if (totalBytes == 0L) 100 else (completedBytes * 100 / totalBytes).toInt()
+                                                transferProgressText = "استقبال: $percent% ($completedBytes / $totalBytes بايت)"
+                                            }
+                                        }
                                         override fun onCompleted(file: File) {
-                                            scope.launch { transferStatus = "اكتمل الاستقبال والتحقق: " + file.absolutePath }
+                                            scope.launch {
+                                                transferProgressText = "اكتمل الاستقبال: 100%"
+                                                transferStatus = "اكتمل الاستقبال والتحقق: " + file.absolutePath
+                                            }
                                         }
                                         override fun onError(message: String) {
                                             scope.launch { transferStatus = message }
                                         }
                                     })
                                     fileServer = server
+                                    transferProgressText = "بانتظار ملف وارد."
                                     transferStatus = "الاستقبال جاهز. اترك التطبيق مفتوحاً."
                                 }
                             } catch (error: Exception) {
@@ -967,11 +979,22 @@ private fun TornHome() {
                                     require(stats.isRunning && handshakeSeen) {
                                         "لم تُسجل مصافحة WireGuard بعد. شغّل النفق على الجهازين أولاً."
                                     }
+                                    transferProgressText = "جارٍ تجهيز الملف للتحقق من بصمته..."
                                     val result = withContext(Dispatchers.IO) {
-                                        FileTransferClient.send(context.contentResolver, uri, peerIp) { message ->
-                                            scope.launch { transferStatus = message }
-                                        }
+                                        FileTransferClient.send(
+                                            resolver = context.contentResolver,
+                                            uri = uri,
+                                            remoteIp = peerIp,
+                                            onStatus = { message -> scope.launch { transferStatus = message } },
+                                            onProgress = { completedBytes, totalBytes ->
+                                                scope.launch {
+                                                    val percent = if (totalBytes == 0L) 100 else (completedBytes * 100 / totalBytes).toInt()
+                                                    transferProgressText = "إرسال: $percent% ($completedBytes / $totalBytes بايت)"
+                                                }
+                                            }
+                                        )
                                     }
+                                    transferProgressText = "اكتمل الإرسال: 100%"
                                     transferStatus = result
                                 } catch (error: Exception) {
                                     transferStatus = error.message ?: "فشل نقل الملف."
