@@ -13,6 +13,27 @@ class NetworkApi {
     fun createSignalingSession(): JSONObject =
         request("POST", "/api/sessions", body = JSONObject())
 
+    /** Creates a receiver invitation. The short code is single-use; the session token stays private. */
+    fun createReceiverPairing(): PairingInvitation {
+        val response = request("POST", "/api/pairing/receiver", body = JSONObject())
+        val sessionJson = JSONObject(response.toString())
+            .put("token", response.getString("receiverToken"))
+        return PairingInvitation(
+            code = response.getString("code"),
+            session = SignalingSession.fromJson(sessionJson)
+        )
+    }
+
+    /** Claims a receiver's short-lived code and returns sender-only signaling credentials. */
+    fun claimReceiverPairing(code: String): SignalingSession {
+        val response = request("POST", "/api/pairing/claim",
+            body = JSONObject().put("code", code.trim()))
+        val sessionJson = JSONObject(response.toString())
+            .put("token", response.getString("senderToken"))
+            .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
+        return SignalingSession.fromJson(sessionJson)
+    }
+
     fun createNetwork(publicKey: String, deviceName: String): JSONObject =
         request("POST", "/api/networks", body = JSONObject()
             .put("publicKey", publicKey)
