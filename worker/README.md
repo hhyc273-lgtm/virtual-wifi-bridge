@@ -29,10 +29,13 @@ Body:
 Response يتضمن `memberToken` و`requestId`. يبقى الجهاز pending حتى موافقة المالك.
 
 ## إدارة الشبكة
-- `GET /api/networks/{networkId}/members` — يتطلب Authorization: Bearer ownerToken.
-- `POST /api/networks/{networkId}/approve` — Body: `{ "requestId": "..." }` ويتطلب ownerToken.
-- `POST /api/networks/{networkId}/reject` — Body: `{ "requestId": "..." }` ويتطلب ownerToken.
-- `GET /api/networks/{networkId}/status` — يتطلب Bearer memberToken أو ownerToken.
+كل المسارات التالية تستخدم `Authorization: Bearer TOKEN`:
+- `GET /api/networks/{networkId}/members` — للمالك فقط.
+- `POST /api/networks/{networkId}/approve` — Body: `{ "requestId": "..." }`، للمالك.
+- `POST /api/networks/{networkId}/reject` — Body: `{ "requestId": "..." }`، للمالك.
+- `POST /api/networks/{networkId}/rotate-invite` — للمالك؛ يصدر رمز دعوة جديداً ويبطل السابق.
+- `POST /api/networks/{networkId}/remove` — Body: `{ "deviceId": "..." }`، للمالك؛ يسحب عضوية الجهاز ورمزه.
+- `GET /api/networks/{networkId}/status` — يتطلب رمز عضوية أو رمز المالك.
 
 ## الجلسات القديمة
 - `POST /api/sessions` ينشئ جلسة signaling قصيرة العمر.
@@ -45,5 +48,8 @@ Response يتضمن `memberToken` و`requestId`. يبقى الجهاز pending �
 - الحد الحالي 32 جهازاً لكل شبكة.
 - عناوين 10.77.0.x حالياً سجلات إدارية فقط وليست واجهات VPN عاملة.
 - لا تمر ملفات أو حزم IP عبر Worker.
-- لا يوجد TURN أو Relay.
+- لا يوجد STUN أو TURN أو Relay متصل بالتطبيق حالياً.
 - لا توجد مصادقة حسابات أو آلية استعادة token بعد فقدانه حالياً.
+
+## الاختبارات
+تحتوي `smoke-test.mjs` على اختبار محلي لمسار إنشاء الشبكة، طلب الانضمام، الموافقة، تخصيص IP الإداري، تدوير الدعوة، وإزالة الجهاز. يتم تشغيله ضمن GitHub Actions.
