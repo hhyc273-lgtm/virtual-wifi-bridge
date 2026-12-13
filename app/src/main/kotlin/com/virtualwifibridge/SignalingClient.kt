@@ -20,7 +20,7 @@ data class SignalingSession(
     val expiresAt: Long
 ) {
     fun connectionUrl(role: SignalRole): String =
-        "$websocketUrl?token=$token&role=${role.wireValue}"
+        "$websocketUrl?role=${role.wireValue}"
 
     fun shareCode(): String = "$sessionId.$token"
 
@@ -74,7 +74,10 @@ class SignalingClient(
     @Volatile private var socket: WebSocket? = null
 
     fun connect() {
-        val request = Request.Builder().url(session.connectionUrl(role)).build()
+        val request = Request.Builder()
+            .url(session.connectionUrl(role))
+            .header("Authorization", "Bearer ${session.token}")
+            .build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 listener.onConnected()
