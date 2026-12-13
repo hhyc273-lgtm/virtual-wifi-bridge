@@ -85,7 +85,7 @@ export default {
     }
 
     if (url.pathname === "/health" && request.method === "GET") {
-      return json({ ok: true, service: "TORN", stage: "network-control-plane", features: ["signaling", "private-networks", "device-approval"] });
+      return json({ ok: true, service: "TORN", stage: "network-control-plane", features: ["signaling", "private-networks", "device-approval", "one-time-pairing", "receiver-consent"] });
     }
 
     if (url.pathname === "/api/pairing/receiver" && request.method === "POST") {
