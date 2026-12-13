@@ -429,6 +429,11 @@ export class TransferSession extends DurableObject<Env> {
   }
 
   async webSocketClose(socket: WebSocket): Promise<void> {
+    const role = (socket.deserializeAttachment() as { role?: PeerRole } | null)?.role;
+    if (role === "sender" || role === "receiver") {
+      // Do not replay an endpoint that belonged to a closed socket after reconnect.
+      await this.ctx.storage.delete(`ice:${role}`);
+    }
     try {
       socket.close();
     } catch {
