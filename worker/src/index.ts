@@ -114,7 +114,7 @@ export default {
     if (url.pathname === "/api/pairing/claim" && request.method === "POST") {
       const body = await readJson(request);
       const code = typeof body?.code === "string" ? body.code.trim() : "";
-      if (!/^\\d{8}$/.test(code)) return json({ error: "invalid_or_expired_code" }, 404);
+      if (!/^[0-9]{8}$/.test(code)) return json({ error: "invalid_or_expired_code" }, 404);
       const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
       const rateKey = await sha256Hex(ip);
       const rateStub = env.SESSIONS.getByName(`pair-rate-${rateKey}`);
