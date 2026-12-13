@@ -89,7 +89,9 @@ export default {
         return json({ error: "websocket_upgrade_required" }, 426);
       }
       const stub = env.SESSIONS.getByName(match[1]);
-      return stub.fetch(request);
+      const internalUrl = new URL("https://session.internal/ws");
+      internalUrl.search = url.search;
+      return stub.fetch(new Request(internalUrl, request));
     }
 
     return json({ error: "not_found" }, 404);
