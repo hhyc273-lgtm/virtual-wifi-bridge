@@ -13,6 +13,7 @@ import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.RandomAccessFile
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -39,7 +40,7 @@ object FileTransferProtocol {
         validTransferSize(size) && offset in 0..size
 }
 
-class FileTransferServer(private val context: Context) : AutoCloseable {
+class FileTransferServer(private val context: Context, private val localOverlayIp: String) : AutoCloseable {
     interface Listener {
         fun onStatus(message: String)
         fun onCompleted(file: File)
@@ -55,7 +56,7 @@ class FileTransferServer(private val context: Context) : AutoCloseable {
         try {
             val socket = ServerSocket()
             socket.reuseAddress = true
-            socket.bind(InetSocketAddress("0.0.0.0", FileTransferProtocol.PORT), 4)
+            socket.bind(InetSocketAddress(InetAddress.getByName(localOverlayIp), FileTransferProtocol.PORT), 4)
             server = socket
             thread(name = "torn-file-receiver", isDaemon = true) {
                 listener.onStatus("الاستقبال جاهز على المنفذ " + FileTransferProtocol.PORT + ". اترك التطبيق مفتوحاً.")
