@@ -26,6 +26,10 @@ class UdpPeerProbe(
     @Volatile private var closed = false
     private val localNonce = randomHex(16)
 
+    /** Local UDP port reserved for the probe; WireGuard can reuse it after close(). */
+    val localPort: Int
+        get() = socket.localPort
+
     init {
         require(sessionId.matches(Regex("^[a-f0-9]{32}$"))) { "معرّف جلسة غير صالح." }
         require(sessionToken.matches(Regex("^[a-f0-9]{64}$"))) { "رمز جلسة غير صالح." }
