@@ -1,68 +1,49 @@
-# Worker API — Signaling Foundation
+# TORN Worker API
 
-## Health check
+عنوان الخدمة:
+`https://virtual-wifi-bridge.mafia-game-d12.workers.dev`
 
-`GET https://virtual-wifi-bridge.mafia-game-d12.workers.dev/health`
+## Health
+`GET /health`
 
-Returns the service status. This does not indicate that a file transfer is active.
+يعرض حالة الخدمة ومرحلة control plane. لا يعني أن نفق البيانات يعمل.
 
-## Create a session
+## إنشاء شبكة
+`POST /api/networks`
 
-`POST https://virtual-wifi-bridge.mafia-game-d12.workers.dev/api/sessions`
-
-No request body is required.
-
-Example response:
-
+Body:
 ```json
-{
-  "sessionId": "32-character-hex-id",
-  "token": "64-character-hex-bearer-token",
-  "expiresAt": 0,
-  "expiresInSeconds": 1800,
-  "websocketUrl": "wss://virtual-wifi-bridge.mafia-game-d12.workers.dev/api/sessions/..."
-}
+{ "publicKey": "WIREGUARD_PUBLIC_KEY", "deviceName": "My Android" }
 ```
 
-Share the session ID and token only with the intended recipient. The token is a bearer credential.
+Response يتضمن `networkId` و`ownerToken` و`inviteCode` وIP إداري للمالك. احتفظ بـownerToken بشكل آمن؛ لا يمكن استعادته من الخادم.
 
-## Connect to signaling
+## طلب الانضمام
+`POST /api/networks/join`
 
-Connect to the returned WebSocket URL with:
-
-- `token=<session token>`
-- `role=sender` on the sending phone
-- `role=receiver` on the receiving phone
-
-Example:
-
-`wss://virtual-wifi-bridge.mafia-game-d12.workers.dev/api/sessions/SESSION_ID/ws?token=TOKEN&role=sender`
-
-Each role can have one active connection. Sessions expire after 30 minutes.
-
-## Signaling message format
-
-Send JSON messages with one of these types:
-
-- `offer`
-- `answer`
-- `ice`
-- `ready`
-- `reject`
-- `bye`
-
-Example:
-
+Body:
 ```json
-{ "type": "ready", "payload": null }
+{ "inviteCode": "NETWORK_ID.INVITE_SECRET", "publicKey": "WIREGUARD_PUBLIC_KEY", "deviceName": "Second phone" }
 ```
 
-The other peer receives an envelope containing `type`, `from`, and `payload`.
+Response يتضمن `memberToken` و`requestId`. يبقى الجهاز pending حتى موافقة المالك.
 
-## Important limitations
+## إدارة الشبكة
+- `GET /api/networks/{networkId}/members` — يتطلب Authorization: Bearer ownerToken.
+- `POST /api/networks/{networkId}/approve` — Body: `{ "requestId": "..." }` ويتطلب ownerToken.
+- `POST /api/networks/{networkId}/reject` — Body: `{ "requestId": "..." }` ويتطلب ownerToken.
+- `GET /api/networks/{networkId}/status` — يتطلب Bearer memberToken أو ownerToken.
 
-- This service only coordinates WebRTC signaling. It does not carry file bytes.
-- The Android client does not yet establish a WebRTC peer connection.
-- No TURN/relay service is configured.
-- Do not treat a successful WebSocket connection as proof that a direct peer connection will work.
-- Signaling payloads are limited to 64 KiB.
+## الجلسات القديمة
+- `POST /api/sessions` ينشئ جلسة signaling قصيرة العمر.
+- WebSocket: `/api/sessions/{sessionId}/ws?token=...&role=sender|receiver`.
+- رسائل signaling المسموحة: offer, answer, ice, ready, reject, bye.
+
+## الأمان والحدود
+- رموز الدعوة والعضوية ورمز المالك تحفظ كبصمات SHA-256 في Durable Object.
+- الرموز الأصلية تظهر مرة واحدة في استجابة الإنشاء/الانضمام؛ يخزنها التطبيق محلياً مشفرة.
+- الحد الحالي 32 جهازاً لكل شبكة.
+- عناوين 10.77.0.x حالياً سجلات إدارية فقط وليست واجهات VPN عاملة.
+- لا تمر ملفات أو حزم IP عبر Worker.
+- لا يوجد TURN أو Relay.
+- لا توجد مصادقة حسابات أو آلية استعادة token بعد فقدانه حالياً.
