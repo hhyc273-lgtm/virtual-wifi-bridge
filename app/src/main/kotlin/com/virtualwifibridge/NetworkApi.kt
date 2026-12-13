@@ -35,6 +35,13 @@ class NetworkApi {
         request("POST", "/api/networks/${credentials.networkId}/reject", credentials.token,
             JSONObject().put("requestId", requestId))
 
+    fun rotateInvite(credentials: StoredNetworkCredentials): JSONObject =
+        request("POST", "/api/networks/${credentials.networkId}/rotate-invite", credentials.token, JSONObject())
+
+    fun removeMember(credentials: StoredNetworkCredentials, deviceId: String): JSONObject =
+        request("POST", "/api/networks/${credentials.networkId}/remove", credentials.token,
+            JSONObject().put("deviceId", deviceId))
+
     private fun request(
         method: String,
         path: String,
