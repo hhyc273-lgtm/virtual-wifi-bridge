@@ -128,7 +128,7 @@ export default {
         body: JSON.stringify({ senderTokenHash: await sha256Hex(senderToken) })
       });
       if (!authorized.ok) return json({ error: "pairing_already_used" }, 409);
-      return json({ sessionId: pairData.sessionId, senderToken,
+      return json({ sessionId: pairData.sessionId, senderToken, expiresAt: pairData.expiresAt,
         websocketUrl: `wss://${url.host}/api/sessions/${pairData.sessionId}/ws` }, 200);
     }
 
@@ -272,7 +272,7 @@ export class TransferSession extends DurableObject<Env> {
         }
         pair.consumed = true;
         await txn.put("pair", pair);
-        return { sessionId: pair.sessionId };
+        return { sessionId: pair.sessionId, expiresAt: pair.expiresAt };
       });
       return result ? json(result) : json({ error: "invalid_or_expired_code" }, 404);
     }
