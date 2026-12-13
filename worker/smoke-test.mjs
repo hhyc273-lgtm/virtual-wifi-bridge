@@ -217,10 +217,10 @@ const waitFor = (socket, expectedType) => new Promise((resolve, reject) => {
 const senderSocket = await openPairSocket(senderPair.senderToken, "sender");
 senderSocket.send(JSON.stringify({ type: "pair-request", payload: { deviceName: "TORN sender" } }));
 let receiverRequest;
-const receiverSocket = await openPairSocket(receiverPair.receiverToken, "receiver", socket => {
-  receiverRequest = waitFor(socket, "pair-request");
-});
-if ((await receiverRequest).from !== "sender") throw new Error("Late receiver did not receive the queued sender consent request.");
+const receiverSocket = await openPairSocket(receiverPair.receiverToken, "receiver");
+receiverRequest = waitFor(receiverSocket, "pair-request");
+receiverSocket.send(JSON.stringify({ type: "receiver-ready", payload: {} }));
+if ((await receiverRequest).from !== "sender") throw new Error("Ready receiver did not receive the queued sender consent request.");
 const senderAccepted = waitFor(senderSocket, "pair-accept");
 receiverSocket.send(JSON.stringify({ type: "pair-accept", payload: {} }));
 if ((await senderAccepted).from !== "receiver") throw new Error("Sender did not receive receiver consent.");
