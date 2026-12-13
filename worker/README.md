@@ -37,7 +37,7 @@ Response يتضمن `memberToken` و`requestId`. يبقى الجهاز pending �
 - `POST /api/networks/{networkId}/remove` — Body: `{ "deviceId": "..." }`، للمالك؛ يسحب عضوية الجهاز ورمزه.
 - `GET /api/networks/{networkId}/status` — يتطلب رمز عضوية أو رمز المالك.
 
-## الجلسات القديمة
+## جلسات الإشارة بين جهازين\n- `POST /api/sessions` ينشئ جلسة قصيرة العمر (30 دقيقة) ويعيد `sessionId` و`token` و`websocketUrl`.\n- يشارك المستخدم رمز الجلسة `sessionId.token` مع الجهاز الآخر عبر قناة خاصة. الرمز سرّ مؤقت ويجب عدم نشره علناً.\n- يتصل جهاز بدور `sender` والآخر بدور `receiver` عبر WebSocket.\n- الجلسة تنقل رسائل التفاوض فقط؛ لا تنقل حزم IP أو ملفات.\n\n## الجلسات القديمة
 - `POST /api/sessions` ينشئ جلسة signaling قصيرة العمر.
 - WebSocket: `/api/sessions/{sessionId}/ws?token=...&role=sender|receiver`.
 - رسائل signaling المسموحة: offer, answer, ice, ready, reject, bye.
