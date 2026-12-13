@@ -7,6 +7,17 @@ interface Env {
 type PeerRole = "sender" | "receiver";
 type SignalType = "offer" | "answer" | "ice" | "ready" | "reject" | "bye";
 
+type NetworkMember = { deviceId: string; deviceName: string; publicKey: string; ipAddress: string; tokenHash: string; joinedAt: number };
+type JoinRequest = { requestId: string; deviceName: string; publicKey: string; tokenHash: string; requestedAt: number; status: "pending" | "approved" | "rejected"; ipAddress?: string };
+type NetworkRecord = { networkId: string; ownerTokenHash: string; inviteSecretHash: string; members: NetworkMember[]; requests: JoinRequest[] };
+const MAX_NETWORK_MEMBERS = 32;
+function validNetworkId(value: string): boolean { return /^[a-f0-9]{24}$/.test(value); }
+function bearer(request: Request): string { const value = request.headers.get("Authorization") ?? ""; return value.startsWith("Bearer ") ? value.slice(7) : ""; }
+function safeEqual(a: string, b: string): boolean { if (a.length !== b.length) return false; let diff = 0; for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i); return diff === 0; }
+function cleanDeviceName(value: unknown): string { if (typeof value !== "string") return "جهاز"; return value.trim().replace(/[\\u0000-\\u001f\\u007f]/g, "").slice(0, 48) || "جهاز"; }
+function validPublicKey(value: unknown): value is string { return typeof value === "string" && /^[A-Za-z0-9+/]{42,44}={0,2}$/.test(value); }
+async function readJson(request: Request): Promise<Record<string, unknown> | null> { try { const value: unknown = await request.json(); return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null; } catch { return null; } }
+
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const MAX_SIGNAL_BYTES = 64 * 1024;
 const ALLOWED_SIGNAL_TYPES = new Set<SignalType>([
@@ -20,7 +31,7 @@ function json(data: unknown, status = 200): Response {
       "Cache-Control": "no-store",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type"
+      "Access-Control-Allow-Headers": "Content-Type, Authorization"
     }
   });
 }
@@ -56,7 +67,7 @@ export default {
     }
 
     if (url.pathname === "/health" && request.method === "GET") {
-      return json({ ok: true, service: "virtual-wifi-bridge", stage: "signaling-foundation" });
+      return json({ ok: true, service: "TORN", stage: "network-control-plane", features: ["signaling", "private-networks", "device-approval"] });
     }
 
     if (url.pathname === "/api/sessions" && request.method === "POST") {
@@ -81,6 +92,49 @@ export default {
         expiresInSeconds: Math.floor(SESSION_TTL_MS / 1000),
         websocketUrl: `wss://${url.host}/api/sessions/${sessionId}/ws`
       }, 201);
+    }
+
+
+    if (url.pathname === "/api/networks" && request.method === "POST") {
+      const body = await readJson(request);
+      if (!body || !validPublicKey(body.publicKey)) return json({ error: "valid_public_key_required" }, 400);
+      const networkId = randomHex(12);
+      const ownerToken = randomHex(32);
+      const inviteSecret = randomHex(16);
+      const stub = env.SESSIONS.getByName(`network-${networkId}`);
+      const created = await stub.fetch("https://network.internal/network-create", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ networkId, ownerTokenHash: await sha256Hex(ownerToken), inviteSecretHash: await sha256Hex(inviteSecret), publicKey: body.publicKey, deviceName: cleanDeviceName(body.deviceName) })
+      });
+      if (!created.ok) return json({ error: "network_creation_failed" }, 500);
+      return json({ networkId, ownerToken, inviteCode: `${networkId}.${inviteSecret}`, ipAddress: "10.77.0.1", status: "created" }, 201);
+    }
+
+    if (url.pathname === "/api/networks/join" && request.method === "POST") {
+      const body = await readJson(request);
+      const inviteCode = typeof body?.inviteCode === "string" ? body.inviteCode.trim() : "";
+      const match = inviteCode.match(/^([a-f0-9]{24})\\.([a-f0-9]{32})$/);
+      if (!match || !validPublicKey(body?.publicKey)) return json({ error: "invalid_invite_or_public_key" }, 400);
+      const memberToken = randomHex(32);
+      const stub = env.SESSIONS.getByName(`network-${match[1]}`);
+      const joined = await stub.fetch("https://network.internal/join", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inviteSecretHash: await sha256Hex(match[2]), tokenHash: await sha256Hex(memberToken), publicKey: body.publicKey, deviceName: cleanDeviceName(body.deviceName) })
+      });
+      const data = await joined.json() as Record<string, unknown>;
+      if (!joined.ok) return json(data, joined.status);
+      return json({ networkId: match[1], memberToken, requestId: data.requestId, status: "pending" }, 201);
+    }
+
+    const networkMatch = url.pathname.match(/^\\/api\\/networks\\/([a-f0-9]{24})\\/(members|approve|reject|status)$/);
+    if (networkMatch) {
+      const [, networkId, action] = networkMatch;
+      const stub = env.SESSIONS.getByName(`network-${networkId}`);
+      const headers = new Headers({ "Authorization": `Bearer ${bearer(request)}` });
+      const body = request.method === "POST" ? await request.text() : undefined;
+      if (body !== undefined) headers.set("Content-Type", "application/json");
+      const result = await stub.fetch(new Request(`https://network.internal/${action}`, { method: request.method, headers, body }));
+      return new Response(await result.text(), { status: result.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
     }
 
     const match = url.pathname.match(/^\/api\/sessions\/([a-f0-9]{32})\/ws$/);
@@ -124,6 +178,14 @@ export class TransferSession extends DurableObject<Env> {
       return new Response("created", { status: 201 });
     }
 
+
+    if (url.pathname === "/network-create" && request.method === "POST") return this.createNetwork(request);
+    if (url.pathname === "/join" && request.method === "POST") return this.joinNetwork(request);
+    if (url.pathname === "/members" && request.method === "GET") return this.listMembers(request);
+    if (url.pathname === "/approve" && request.method === "POST") return this.approveRequest(request);
+    if (url.pathname === "/reject" && request.method === "POST") return this.rejectRequest(request);
+    if (url.pathname === "/status" && request.method === "GET") return this.memberStatus(request);
+
     if (url.pathname !== "/ws" || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("not_found", { status: 404 });
     }
@@ -154,6 +216,103 @@ export class TransferSession extends DurableObject<Env> {
       status: 101,
       webSocket: client
     });
+  }
+
+
+  private async createNetwork(request: Request): Promise<Response> {
+    const body = await readJson(request);
+    if (!body || typeof body.networkId !== "string" || !validNetworkId(body.networkId) ||
+        typeof body.ownerTokenHash !== "string" || !/^[a-f0-9]{64}$/.test(body.ownerTokenHash) ||
+        typeof body.inviteSecretHash !== "string" || !/^[a-f0-9]{64}$/.test(body.inviteSecretHash) ||
+        !validPublicKey(body.publicKey)) return json({ error: "invalid_network_data" }, 400);
+    if (await this.ctx.storage.get("network")) return json({ error: "network_exists" }, 409);
+    const now = Date.now();
+    const record: NetworkRecord = {
+      networkId: body.networkId,
+      ownerTokenHash: body.ownerTokenHash,
+      inviteSecretHash: body.inviteSecretHash,
+      members: [{ deviceId: "owner", deviceName: cleanDeviceName(body.deviceName), publicKey: body.publicKey, ipAddress: "10.77.0.1", tokenHash: body.ownerTokenHash, joinedAt: now }],
+      requests: []
+    };
+    await this.ctx.storage.put("network", record);
+    return json({ ok: true }, 201);
+  }
+
+  private async joinNetwork(request: Request): Promise<Response> {
+    const body = await readJson(request);
+    const record = await this.ctx.storage.get<NetworkRecord>("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    if (!body || typeof body.inviteSecretHash !== "string" || !safeEqual(body.inviteSecretHash, record.inviteSecretHash) ||
+        typeof body.tokenHash !== "string" || !/^[a-f0-9]{64}$/.test(body.tokenHash) || !validPublicKey(body.publicKey)) {
+      return json({ error: "invalid_invite" }, 403);
+    }
+    if (record.members.length + record.requests.filter(r => r.status === "pending").length >= MAX_NETWORK_MEMBERS) return json({ error: "network_full" }, 409);
+    if (record.members.some(m => m.publicKey === body.publicKey) || record.requests.some(r => r.publicKey === body.publicKey && r.status === "pending")) {
+      return json({ error: "device_already_registered" }, 409);
+    }
+    const requestId = randomHex(12);
+    record.requests.push({ requestId, deviceName: cleanDeviceName(body.deviceName), publicKey: body.publicKey, tokenHash: body.tokenHash, requestedAt: Date.now(), status: "pending" });
+    await this.ctx.storage.put("network", record);
+    return json({ requestId, status: "pending" }, 201);
+  }
+
+  private async isNetworkOwner(request: Request, record: NetworkRecord): Promise<boolean> {
+    const token = bearer(request);
+    return !!token && safeEqual(await sha256Hex(token), record.ownerTokenHash);
+  }
+
+  private async listMembers(request: Request): Promise<Response> {
+    const record = await this.ctx.storage.get<NetworkRecord>("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    if (!await this.isNetworkOwner(request, record)) return json({ error: "owner_authorization_required" }, 403);
+    return json({
+      networkId: record.networkId,
+      members: record.members.map(({ tokenHash: _secret, ...member }) => member),
+      pendingRequests: record.requests.filter(r => r.status === "pending").map(r => ({ requestId: r.requestId, deviceName: r.deviceName, publicKey: r.publicKey, requestedAt: r.requestedAt }))
+    });
+  }
+
+  private async approveRequest(request: Request): Promise<Response> {
+    const record = await this.ctx.storage.get<NetworkRecord>("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    if (!await this.isNetworkOwner(request, record)) return json({ error: "owner_authorization_required" }, 403);
+    const body = await readJson(request);
+    const req = record.requests.find(r => r.requestId === body?.requestId && r.status === "pending");
+    if (!req) return json({ error: "request_not_found" }, 404);
+    if (record.members.length >= MAX_NETWORK_MEMBERS) return json({ error: "network_full" }, 409);
+    const used = new Set(record.members.map(m => m.ipAddress));
+    let host = 2;
+    while (host <= 254 && used.has(`10.77.0.${host}`)) host++;
+    if (host > 254) return json({ error: "ip_pool_exhausted" }, 409);
+    const ipAddress = `10.77.0.${host}`;
+    record.members.push({ deviceId: randomHex(8), deviceName: req.deviceName, publicKey: req.publicKey, ipAddress, tokenHash: req.tokenHash, joinedAt: Date.now() });
+    req.status = "approved";
+    req.ipAddress = ipAddress;
+    await this.ctx.storage.put("network", record);
+    return json({ ok: true, ipAddress });
+  }
+
+  private async rejectRequest(request: Request): Promise<Response> {
+    const record = await this.ctx.storage.get<NetworkRecord>("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    if (!await this.isNetworkOwner(request, record)) return json({ error: "owner_authorization_required" }, 403);
+    const body = await readJson(request);
+    const req = record.requests.find(r => r.requestId === body?.requestId && r.status === "pending");
+    if (!req) return json({ error: "request_not_found" }, 404);
+    req.status = "rejected";
+    await this.ctx.storage.put("network", record);
+    return json({ ok: true });
+  }
+
+  private async memberStatus(request: Request): Promise<Response> {
+    const record = await this.ctx.storage.get<NetworkRecord>("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    const tokenHash = await sha256Hex(bearer(request));
+    const member = record.members.find(m => safeEqual(m.tokenHash, tokenHash));
+    if (member) return json({ status: "approved", deviceName: member.deviceName, ipAddress: member.ipAddress, membersCount: record.members.length });
+    const req = record.requests.find(r => safeEqual(r.tokenHash, tokenHash));
+    if (!req) return json({ error: "invalid_member_token" }, 403);
+    return json({ status: req.status, deviceName: req.deviceName, ipAddress: req.ipAddress ?? null });
   }
 
   async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
