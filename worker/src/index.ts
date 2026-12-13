@@ -111,10 +111,10 @@ export class TransferSession extends DurableObject<Env> {
         return new Response("invalid_session", { status: 400 });
       }
 
-      const existing = await this.ctx.storage.get("tokenHash");
+      const existing = await this.ctx.storage.get("session");
       if (existing) return new Response("already_created", { status: 409 });
 
-      await this.ctx.storage.put({
+      await this.ctx.storage.put("session", {
         tokenHash: body.tokenHash,
         expiresAt: body.expiresAt
       });
@@ -132,9 +132,7 @@ export class TransferSession extends DurableObject<Env> {
       return new Response("unauthorized", { status: 401 });
     }
 
-    const stored = await this.ctx.storage.get<{ tokenHash: string; expiresAt: number }>(
-      ["tokenHash", "expiresAt"]
-    );
+    const stored = await this.ctx.storage.get<{ tokenHash: string; expiresAt: number }>("session");
     if (!stored || stored.expiresAt <= Date.now() ||
         await sha256Hex(token) !== stored.tokenHash) {
       return new Response("session_invalid_or_expired", { status: 401 });
