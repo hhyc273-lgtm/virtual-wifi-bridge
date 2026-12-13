@@ -137,8 +137,8 @@ class DeviceIdentityStore(context: Context) {
             networkId = json.getString("networkId"),
             token = json.getString("token"),
             isOwner = json.getBoolean("isOwner"),
-            inviteCode = json.optString("inviteCode").ifBlank { null },
-            requestId = json.optString("requestId").ifBlank { null }
+            inviteCode = json.optString("inviteCode").takeIf { it.isNotBlank() },
+            requestId = json.optString("requestId").takeIf { it.isNotBlank() }
         )
     }
 
