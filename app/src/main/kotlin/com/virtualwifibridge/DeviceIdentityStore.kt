@@ -11,6 +11,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONObject
 
 /**
  * Creates a stable WireGuard device identity.
@@ -18,6 +19,14 @@ import javax.crypto.spec.GCMParameterSpec
  * The WireGuard private key is encrypted with an AES-GCM key held by Android Keystore.
  * Only the public key is intended to be shown or shared with other devices.
  */
+data class StoredNetworkCredentials(
+    val networkId: String,
+    val token: String,
+    val isOwner: Boolean,
+    val inviteCode: String?,
+    val requestId: String?
+)
+
 class DeviceIdentityStore(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
         PREFS_NAME,
@@ -92,10 +101,60 @@ class DeviceIdentityStore(context: Context) {
         return generator.generateKey()
     }
 
+
+    fun saveNetworkCredentials(credentials: StoredNetworkCredentials) {
+        val payload = JSONObject().apply {
+            put("networkId", credentials.networkId)
+            put("token", credentials.token)
+            put("isOwner", credentials.isOwner)
+            put("inviteCode", credentials.inviteCode)
+            put("requestId", credentials.requestId)
+        }.toString()
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateWrappingKey())
+        val encrypted = cipher.doFinal(payload.toByteArray(Charsets.UTF_8))
+        check(
+            preferences.edit()
+                .putString(KEY_NETWORK_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                .putString(KEY_NETWORK_DATA, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+                .commit()
+        ) { "تعذر حفظ بيانات الشبكة بشكل آمن." }
+    }
+
+    fun loadNetworkCredentials(): StoredNetworkCredentials? {
+        val ivText = preferences.getString(KEY_NETWORK_IV, null) ?: return null
+        val dataText = preferences.getString(KEY_NETWORK_DATA, null) ?: return null
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            getOrCreateWrappingKey(),
+            GCMParameterSpec(GCM_TAG_LENGTH_BITS, Base64.decode(ivText, Base64.NO_WRAP))
+        )
+        val payload = cipher.doFinal(Base64.decode(dataText, Base64.NO_WRAP))
+            .toString(Charsets.UTF_8)
+        val json = JSONObject(payload)
+        return StoredNetworkCredentials(
+            networkId = json.getString("networkId"),
+            token = json.getString("token"),
+            isOwner = json.getBoolean("isOwner"),
+            inviteCode = json.optString("inviteCode").ifBlank { null },
+            requestId = json.optString("requestId").ifBlank { null }
+        )
+    }
+
+    fun clearNetworkCredentials() {
+        preferences.edit()
+            .remove(KEY_NETWORK_IV)
+            .remove(KEY_NETWORK_DATA)
+            .apply()
+    }
+
     private companion object {
         const val PREFS_NAME = "vwb_device_identity"
         const val KEY_IV = "private_key_iv"
         const val KEY_PRIVATE_KEY = "encrypted_private_key"
+        const val KEY_NETWORK_IV = "network_credentials_iv"
+        const val KEY_NETWORK_DATA = "network_credentials_encrypted"
         const val KEY_ALIAS = "vwb_device_identity_aes_key"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
