@@ -7,6 +7,10 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class SignalRole(val wireValue: String) {
     INITIATOR("sender"),
@@ -72,18 +76,34 @@ class SignalingClient(
         .build()
 
     @Volatile private var socket: WebSocket? = null
+    private val closed = AtomicBoolean(false)
+    private val reconnectAttempts = AtomicInteger(0)
+    private val reconnectScheduler = Executors.newSingleThreadScheduledExecutor()
+    @Volatile private var reconnectTask: ScheduledFuture<*>? = null
 
     fun connect() {
+        if (closed.get()) return
+        openSocket()
+    }
+
+    private fun openSocket() {
+        if (closed.get()) return
         val request = Request.Builder()
             .url(session.connectionUrl(role))
             .header("Authorization", "Bearer ${session.token}")
             .build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (closed.get()) {
+                    webSocket.close(1000, "client_closed")
+                    return
+                }
+                reconnectAttempts.set(0)
                 listener.onConnected()
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (closed.get()) return
                 try {
                     val message = JSONObject(text)
                     val type = message.optString("type")
@@ -99,22 +119,49 @@ class SignalingClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                listener.onDisconnected(reason.ifBlank { "أُغلقت جلسة الإشارة." })
+                if (closed.get()) return
+                val detail = reason.ifBlank { "أُغلقت جلسة الإشارة." }
+                if (reason == "session_expired" || code == 1008) {
+                    listener.onDisconnected("$detail انتهت الجلسة؛ أنشئ رمزاً جديداً.")
+                } else {
+                    scheduleReconnect(detail)
+                }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                listener.onDisconnected(t.message ?: "فشل اتصال الإشارة.")
+                if (closed.get()) return
+                scheduleReconnect(t.message ?: "انقطع اتصال الإشارة.")
             }
         })
     }
 
+    private fun scheduleReconnect(reason: String) {
+        if (closed.get()) return
+        val attempt = reconnectAttempts.incrementAndGet()
+        if (attempt > MAX_RECONNECT_ATTEMPTS) {
+            listener.onDisconnected("$reason تعذرت إعادة الاتصال بعد عدة محاولات؛ أعد إنشاء الجلسة.")
+            return
+        }
+        val delaySeconds = (1L shl (attempt - 1).coerceAtMost(5)).coerceAtMost(30L)
+        listener.onDisconnected("$reason — ستتم إعادة المحاولة خلال $delaySeconds ثانية.")
+        reconnectTask?.cancel(false)
+        reconnectTask = reconnectScheduler.schedule(
+            { openSocket() },
+            delaySeconds,
+            TimeUnit.SECONDS
+        )
+    }
+
     fun send(type: String, payload: JSONObject? = null): Boolean {
-        if (type !in ALLOWED_TYPES) return false
+        if (closed.get() || type !in ALLOWED_TYPES) return false
         val message = JSONObject().put("type", type).put("payload", payload ?: JSONObject())
         return socket?.send(message.toString()) == true
     }
 
     fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        reconnectTask?.cancel(true)
+        reconnectScheduler.shutdownNow()
         socket?.close(1000, "client_closed")
         socket = null
         client.dispatcher.executorService.shutdown()
@@ -122,6 +169,7 @@ class SignalingClient(
     }
 
     private companion object {
+        const val MAX_RECONNECT_ATTEMPTS = 10
         val ALLOWED_TYPES = setOf("offer", "answer", "ice", "ready", "reject", "bye")
     }
 }
