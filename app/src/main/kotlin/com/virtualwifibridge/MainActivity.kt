@@ -528,6 +528,8 @@ private fun TornHome() {
                     remoteEndpoint = remotePeerEndpoint!!
                 )
                 WireGuardConfigFactory.validate(config)
+                udpProbe?.close()
+                udpProbe = null
                 val permissionIntent = VpnService.prepare(context)
                 if (permissionIntent == null) {
                     withContext(Dispatchers.IO) { vpnController.start(config) }
