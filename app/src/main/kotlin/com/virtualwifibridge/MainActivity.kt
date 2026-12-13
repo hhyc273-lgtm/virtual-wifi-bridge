@@ -4,7 +4,7 @@ import android.os.Bundle
 import android.app.Activity
 import android.net.VpnService
 import android.net.Uri
-import java.io.File
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -131,7 +131,7 @@ private fun TornHome() {
     var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
     var transferStatus by remember { mutableStateOf("نقل الملفات يتطلب مصافحة WireGuard ناجحة.") }
     var transferProgressText by remember { mutableStateOf("لم يبدأ نقل ملف بعد.") }
-    var fileServer by remember { mutableStateOf<FileTransferServer?>(null) }
+    var fileReceiverActive by remember { mutableStateOf(false) }
     var devicePublicKey by remember { mutableStateOf<String?>(null) }
 
     var identityError by remember { mutableStateOf(false) }
@@ -151,6 +151,8 @@ private fun TornHome() {
     var remoteUdpCandidate by remember { mutableStateOf<UdpCandidate?>(null) }
     var udpStatus by remember { mutableStateOf("بانتظار اتصال الجهازين بقناة الإشارة.") }
     var udpAttemptStarted by remember { mutableStateOf(false) }
+    var udpAttemptInProgress by remember { mutableStateOf(false) }
+    var udpDiscoveryInProgress by remember { mutableStateOf(false) }
     var remotePeerEndpoint by remember { mutableStateOf<String?>(null) }
     var localUdpPort by remember { mutableStateOf<Int?>(null) }
     var remotePublicKey by remember { mutableStateOf<String?>(null) }
@@ -158,6 +160,8 @@ private fun TornHome() {
     var vpnStatus by remember { mutableStateOf("نفق WireGuard غير مشغّل.") }
     var vpnDiagnostics by remember { mutableStateOf("لا توجد إحصاءات اتصال بعد.") }
     var pendingWireGuardConfig by remember { mutableStateOf<String?>(null) }
+    var tunnelNeedsRefresh by remember { mutableStateOf(false) }
+    var tunnelRefreshAwaitingUdp by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val identityStore = remember(context) { DeviceIdentityStore(context) }
     val networkApi = remember { NetworkApi() }
@@ -190,8 +194,48 @@ private fun TornHome() {
     DisposableEffect(udpProbe) {
         onDispose { udpProbe?.close() }
     }
-    DisposableEffect(fileServer) {
-        onDispose { fileServer?.close() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            transferStatus = FileTransferService.statusSnapshot
+            transferProgressText = FileTransferService.progressSnapshot
+            fileReceiverActive = FileTransferService.isReceiverActive
+            delay(1000)
+        }
+    }
+
+    LaunchedEffect(tunnelNeedsRefresh, tunnelRefreshAwaitingUdp, remotePeerEndpoint, localUdpPort, remotePublicKey, remoteOverlayIp) {
+        if (tunnelNeedsRefresh && tunnelRefreshAwaitingUdp && vpnController.isRunning() &&
+            remotePeerEndpoint != null && localUdpPort != null &&
+            remotePublicKey != null && remoteOverlayIp != null) {
+            try {
+                vpnStatus = "عاد اتصال الإشارة. جارٍ تحديث مسار WireGuard تلقائياً..."
+                val localKey = withContext(Dispatchers.IO) {
+                    identityStore.readPrivateKeyBase64ForTunnel()
+                }
+                val config = WireGuardConfigFactory.build(
+                    privateKeyBase64 = localKey,
+                    localOverlayIp = networkIp,
+                    listenPort = localUdpPort!!,
+                    remotePublicKeyBase64 = remotePublicKey!!,
+                    remoteOverlayIp = remoteOverlayIp!!,
+                    remoteEndpoint = remotePeerEndpoint!!
+                )
+                WireGuardConfigFactory.validate(config)
+                udpProbe?.close()
+                udpProbe = null
+                withContext(Dispatchers.IO) { vpnController.stop() }
+                delay(300)
+                withContext(Dispatchers.IO) { vpnController.start(config) }
+                vpnStatus = "تم تحديث نقطة اتصال WireGuard بعد عودة الشبكة. ننتظر المصافحة من جديد."
+                tunnelNeedsRefresh = false
+                tunnelRefreshAwaitingUdp = false
+            } catch (error: Exception) {
+                vpnStatus = (error.message ?: "تعذر تحديث نفق WireGuard تلقائياً.") +
+                    " أوقف النفق وأعد تشغيله يدوياً إذا استمرت المشكلة."
+                tunnelNeedsRefresh = false
+                tunnelRefreshAwaitingUdp = false
+            }
+        }
     }
 
     LaunchedEffect(vpnController, remotePublicKey) {
@@ -225,22 +269,31 @@ private fun TornHome() {
         val remote = remoteUdpCandidate ?: return
         if (udpAttemptStarted) return
         udpAttemptStarted = true
+        udpAttemptInProgress = true
         udpStatus = "تم تبادل العناوين. جارٍ اختبار اتصال UDP مباشر موثّق..."
         scope.launch {
             try {
                 val peer = withContext(Dispatchers.IO) { probe.connectTo(remote) }
+                udpAttemptInProgress = false
                 remotePeerEndpoint = peer
                 localUdpPort = probe.localPort
                 udpStatus = "نجح تبادل UDP الموثّق مع الطرف الآخر ($peer). احتفظنا بمنفذ الجهاز لاستخدامه عند بدء WireGuard."
                 signalingStatus = "قناة الإشارة وUDP تعملان بين الجهازين."
             } catch (error: Exception) {
                 udpStatus = error.message ?: "فشل اختبار UDP المباشر."
+                udpAttemptInProgress = false
                 udpAttemptStarted = false
+                val latestCandidate = remoteUdpCandidate
+                if (latestCandidate != null && latestCandidate != remote && udpProbe === probe) {
+                    startUdpAttemptIfReady(client)
+                }
             }
         }
     }
 
     fun beginUdpDiscovery(session: SignalingSession, client: SignalingClient) {
+        udpDiscoveryInProgress = true
+        if (tunnelNeedsRefresh) tunnelRefreshAwaitingUdp = true
         udpProbe?.close()
         udpProbe = null
         localUdpCandidate = null
@@ -250,6 +303,7 @@ private fun TornHome() {
         remotePublicKey = null
         remoteOverlayIp = null
         udpAttemptStarted = false
+        udpAttemptInProgress = false
         udpStatus = "جارٍ اكتشاف عنوان UDP مع إبقاء المقبس نفسه مفتوحاً..."
         scope.launch {
             try {
@@ -259,6 +313,7 @@ private fun TornHome() {
                     catch (error: Exception) { probe.close(); throw error }
                 }
                 udpProbe = result.first
+                udpDiscoveryInProgress = false
                 localUdpCandidate = result.second
                 val sent = client.send("ice", org.json.JSONObject()
                     .put("candidate", result.second.toString()).put("protocol", "udp"))
@@ -275,6 +330,7 @@ private fun TornHome() {
                     else "اكتُشف عنوان UDP لكن تعذر إرساله عبر قناة الإشارة."
                 startUdpAttemptIfReady(client)
             } catch (error: Exception) {
+                udpDiscoveryInProgress = false
                 udpStatus = error.message ?: "تعذر اكتشاف عنوان UDP."
             }
         }
@@ -364,6 +420,16 @@ private fun TornHome() {
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // Some document providers do not offer persistable grants.
+            }
+        }
         selectedFileUri = uri
         selectedFile = uri?.lastPathSegment ?: if (uri != null) "تم اختيار الملف" else null
     }
@@ -704,10 +770,18 @@ private fun TornHome() {
                                         scope.launch {
                                             when (type) {
                                                 "ice" -> try {
-                                                    remoteUdpCandidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
+                                                    val candidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
+                                                    val changed = candidate != remoteUdpCandidate
+                                                    remoteUdpCandidate = candidate
                                                     udpStatus = "وصل عنوان UDP للطرف الآخر. جارٍ تجهيز الاتصال..."
                                                     signalingStatus = "تم تبادل مرشحي الاتصال."
-                                                    signalingClient?.let { startUdpAttemptIfReady(it) }
+                                                    if (vpnController.isRunning() && udpProbe == null && !udpDiscoveryInProgress) {
+                                                        tunnelNeedsRefresh = true
+                                                        beginUdpDiscovery(session, signalingClient ?: return@launch)
+                                                    } else {
+                                                        if (changed && !udpAttemptInProgress) udpAttemptStarted = false
+                                                        signalingClient?.let { startUdpAttemptIfReady(it) }
+                                                    }
                                                 } catch (error: Exception) {
                                                     udpStatus = error.message ?: "وصل عنوان UDP غير صالح."
                                                 }
@@ -718,7 +792,12 @@ private fun TornHome() {
                                             }
                                         }
                                     }
-                                    override fun onDisconnected(reason: String) { signalingStatus = reason }
+                                    override fun onDisconnected(reason: String) {
+                                        if (reason.contains("ستتم إعادة المحاولة") && vpnController.isRunning()) {
+                                            tunnelNeedsRefresh = true
+                                        }
+                                        signalingStatus = reason
+                                    }
                                 })
                                 signalingClient = client
                                 client.connect()
@@ -744,10 +823,18 @@ private fun TornHome() {
                                         scope.launch {
                                             when (type) {
                                                 "ice" -> try {
-                                                    remoteUdpCandidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
+                                                    val candidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
+                                                    val changed = candidate != remoteUdpCandidate
+                                                    remoteUdpCandidate = candidate
                                                     udpStatus = "وصل عنوان UDP للطرف الآخر. جارٍ تجهيز الاتصال..."
                                                     signalingStatus = "تم تبادل مرشحي الاتصال."
-                                                    signalingClient?.let { startUdpAttemptIfReady(it) }
+                                                    if (vpnController.isRunning() && udpProbe == null && !udpDiscoveryInProgress) {
+                                                        tunnelNeedsRefresh = true
+                                                        beginUdpDiscovery(session, signalingClient ?: return@launch)
+                                                    } else {
+                                                        if (changed && !udpAttemptInProgress) udpAttemptStarted = false
+                                                        signalingClient?.let { startUdpAttemptIfReady(it) }
+                                                    }
                                                 } catch (error: Exception) {
                                                     udpStatus = error.message ?: "وصل عنوان UDP غير صالح."
                                                 }
@@ -882,6 +969,8 @@ private fun TornHome() {
                         scope.launch {
                             try {
                                 withContext(Dispatchers.IO) { vpnController.stop() }
+                                tunnelNeedsRefresh = false
+                                tunnelRefreshAwaitingUdp = false
                                 vpnStatus = "تم إيقاف نفق WireGuard."
                             } catch (error: Exception) {
                                 vpnStatus = error.message ?: "تعذر إيقاف نفق WireGuard."
@@ -925,35 +1014,28 @@ private fun TornHome() {
                                 require(stats.isRunning && handshakeSeen) {
                                     "لم تُسجل مصافحة WireGuard بعد. شغّل النفق على الجهازين أولاً."
                                 }
-                                if (fileServer != null) {
-                                    fileServer?.close()
-                                    fileServer = null
-                                    transferStatus = "تم إيقاف استقبال الملفات."
+                                if (fileReceiverActive) {
+                                    val stopIntent = Intent(context, FileTransferService::class.java).apply {
+                                        action = FileTransferService.ACTION_STOP_RECEIVER
+                                    }
+                                    context.startService(stopIntent)
+                                    fileReceiverActive = false
+                                    transferStatus = "جارٍ إيقاف استقبال الملفات..."
                                 } else {
-                                    val server = FileTransferServer(context, networkIp, remoteOverlayIp ?: error("عنوان الطرف الآخر غير متوفر."))
-                                    server.start(object : FileTransferServer.Listener {
-                                        override fun onStatus(message: String) {
-                                            scope.launch { transferStatus = message }
-                                        }
-                                        override fun onProgress(completedBytes: Long, totalBytes: Long) {
-                                            scope.launch {
-                                                val percent = if (totalBytes == 0L) 100 else (completedBytes * 100 / totalBytes).toInt()
-                                                transferProgressText = "استقبال: $percent% ($completedBytes / $totalBytes بايت)"
-                                            }
-                                        }
-                                        override fun onCompleted(file: File) {
-                                            scope.launch {
-                                                transferProgressText = "اكتمل الاستقبال: 100%"
-                                                transferStatus = "اكتمل الاستقبال والتحقق: " + file.absolutePath
-                                            }
-                                        }
-                                        override fun onError(message: String) {
-                                            scope.launch { transferStatus = message }
-                                        }
-                                    })
-                                    fileServer = server
+                                    val peerIp = remoteOverlayIp ?: error("عنوان الطرف الآخر غير متوفر.")
+                                    val startIntent = Intent(context, FileTransferService::class.java).apply {
+                                        action = FileTransferService.ACTION_START_RECEIVER
+                                        putExtra(FileTransferService.EXTRA_LOCAL_IP, networkIp)
+                                        putExtra(FileTransferService.EXTRA_PEER_IP, peerIp)
+                                    }
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        context.startForegroundService(startIntent)
+                                    } else {
+                                        context.startService(startIntent)
+                                    }
+                                    fileReceiverActive = true
                                     transferProgressText = "بانتظار ملف وارد."
-                                    transferStatus = "الاستقبال جاهز. اترك التطبيق مفتوحاً."
+                                    transferStatus = "جارٍ تشغيل الاستقبال في الخلفية..."
                                 }
                             } catch (error: Exception) {
                                 transferStatus = error.message ?: "تعذر تشغيل استقبال الملفات."
@@ -963,7 +1045,7 @@ private fun TornHome() {
                     enabled = remotePublicKey != null && vpnController.isRunning(),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
-                ) { Text(if (fileServer == null) "تشغيل استقبال الملفات" else "إيقاف استقبال الملفات") }
+                ) { Text(if (!fileReceiverActive) "تشغيل استقبال الملفات في الخلفية" else "إيقاف استقبال الملفات") }
                 Button(
                     onClick = {
                         val uri = selectedFileUri
@@ -979,23 +1061,18 @@ private fun TornHome() {
                                     require(stats.isRunning && handshakeSeen) {
                                         "لم تُسجل مصافحة WireGuard بعد. شغّل النفق على الجهازين أولاً."
                                     }
-                                    transferProgressText = "جارٍ تجهيز الملف للتحقق من بصمته..."
-                                    val result = withContext(Dispatchers.IO) {
-                                        FileTransferClient.send(
-                                            resolver = context.contentResolver,
-                                            uri = uri,
-                                            remoteIp = peerIp,
-                                            onStatus = { message -> scope.launch { transferStatus = message } },
-                                            onProgress = { completedBytes, totalBytes ->
-                                                scope.launch {
-                                                    val percent = if (totalBytes == 0L) 100 else (completedBytes * 100 / totalBytes).toInt()
-                                                    transferProgressText = "إرسال: $percent% ($completedBytes / $totalBytes بايت)"
-                                                }
-                                            }
-                                        )
+                                    val sendIntent = Intent(context, FileTransferService::class.java).apply {
+                                        action = FileTransferService.ACTION_SEND_FILE
+                                        putExtra(FileTransferService.EXTRA_FILE_URI, uri.toString())
+                                        putExtra(FileTransferService.EXTRA_PEER_IP, peerIp)
                                     }
-                                    transferProgressText = "اكتمل الإرسال: 100%"
-                                    transferStatus = result
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        context.startForegroundService(sendIntent)
+                                    } else {
+                                        context.startService(sendIntent)
+                                    }
+                                    transferProgressText = "سيستمر الإرسال في الخلفية."
+                                    transferStatus = "بدأ إرسال الملف عبر خدمة TORN."
                                 } catch (error: Exception) {
                                     transferStatus = error.message ?: "فشل نقل الملف."
                                 }
@@ -1008,7 +1085,7 @@ private fun TornHome() {
                     colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
                 ) { Text("إرسال إلى الجهاز الآخر") }
                 Text(
-                    "النقل يستخدم TCP داخل عنوان WireGuard الخاص، ويستأنف من آخر بايت محفوظ عند إعادة المحاولة. تُفحص بصمة SHA-256 قبل اعتماد الملف. يجب تشغيل الاستقبال على الجهاز الآخر أولاً.",
+                    "النقل يستخدم TCP داخل عنوان WireGuard الخاص، ويستمر في الخلفية بإشعار دائم حتى اكتماله. يستأنف من آخر بايت محفوظ عند إعادة المحاولة، وتُفحص بصمة SHA-256 قبل اعتماد الملف. شغّل الاستقبال على الجهاز الآخر أولاً.",
                     color = TornMuted,
                     fontSize = 11.sp
                 )
