@@ -113,6 +113,9 @@ class NetworkApi {
         "device_already_registered" -> "هذا الجهاز مسجل أو لديه طلب انضمام مسبق."
         "owner_authorization_required" -> "لا تملك صلاحية إدارة هذه الشبكة."
         "request_not_found" -> "طلب الانضمام لم يعد متاحاً."
+        "invalid_or_expired_code" -> "رمز الاستقبال غير صحيح أو انتهت صلاحيته."
+        "too_many_code_attempts" -> "تم تجاوز عدد المحاولات. انتظر قليلاً ثم حاول مجدداً."
+        "pairing_already_used" -> "تم استخدام رمز الاستقبال مسبقاً."
         "invalid_member_token" -> "بيانات عضوية الشبكة غير صالحة."
         else -> "تعذر تنفيذ الطلب: $code"
     }
