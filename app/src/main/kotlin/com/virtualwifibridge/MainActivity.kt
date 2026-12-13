@@ -169,6 +169,7 @@ private fun TornHome() {
     var tunnelNeedsRefresh by remember { mutableStateOf(false) }
     var tunnelRefreshAwaitingUdp by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val clipboardManager = context.getSystemService(android.content.ClipboardManager::class.java)
     val identityStore = remember(context) { DeviceIdentityStore(context) }
     val networkApi = remember { NetworkApi() }
     val vpnController = remember(context) { WireGuardTunnelController.get(context) }
@@ -838,6 +839,17 @@ private fun TornHome() {
                     Text("رمز الاستقبال", color = TornMuted, fontSize = 12.sp)
                     Text(pairingCode, color = TornBlueDark, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 5.sp)
                     Text("صالح لعشر دقائق ولمرة واحدة فقط.", color = TornMuted, fontSize = 11.sp)
+                    Button(
+                        onClick = {
+                            clipboardManager?.setPrimaryClip(
+                                android.content.ClipData.newPlainText("TORN pairing code", pairingCode)
+                            )
+                            pairingStatus = "تم نسخ رمز الاستقبال."
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
+                    ) { Text("نسخ رمز الاستقبال") }
                 }
                 OutlinedTextField(
                     value = pairingCode,
@@ -898,6 +910,23 @@ private fun TornHome() {
                             }
                         }
                     }
+                }
+                if (signalingClient != null) {
+                    Button(
+                        onClick = {
+                            signalingClient?.send("bye")
+                            signalingClient?.close()
+                            signalingClient = null
+                            activePairSession = null
+                            pairingCode = ""
+                            pairedReceiverSide = false
+                            incomingPairRequest = false
+                            pairingStatus = "تم إنهاء جلسة الاتصال."
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
+                    ) { Text("إنهاء جلسة الاتصال") }
                 }
                 Text(pairingStatus, color = TornInk, fontSize = 13.sp)
                 Text(
