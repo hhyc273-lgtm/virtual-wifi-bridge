@@ -567,8 +567,15 @@ private fun TornHome() {
             vpnController.isRunning() && !sendStarted && selectedFileUris.isNotEmpty()) {
             sendStarted = true
             try {
-                val stats = withContext(Dispatchers.IO) { vpnController.diagnostics(remotePublicKey) }
-                require(stats.isRunning && stats.latestHandshakeEpochMillis > 0L)
+                var handshakeReady = false
+                repeat(25) {
+                    if (!handshakeReady) {
+                        val stats = withContext(Dispatchers.IO) { vpnController.diagnostics(remotePublicKey) }
+                        handshakeReady = stats.isRunning && stats.latestHandshakeEpochMillis > 0L
+                        if (!handshakeReady) delay(1000)
+                    }
+                }
+                require(handshakeReady)
                 val sendIntent = Intent(context, FileTransferService::class.java).apply {
                     action = FileTransferService.ACTION_SEND_FILES
                     putStringArrayListExtra(FileTransferService.EXTRA_FILE_URIS, ArrayList(selectedFileUris.map { it.toString() }))
