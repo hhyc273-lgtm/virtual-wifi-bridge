@@ -168,4 +168,75 @@ const removedResponse = await fetch(BASE + `/api/networks/${network.networkId}/s
 });
 if (removedResponse.status !== 403) throw new Error("Removed member token should no longer authorize access.");
 
-console.log("TORN Worker smoke test passed: create, invite, join approval, IP allocation, invite rotation and device revocation.");
+
+const malformedPairCode = await fetch(BASE + "/api/pairing/claim", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ code: "1234" })
+});
+if (malformedPairCode.status !== 404) throw new Error("Pairing codes must contain exactly eight digits.");
+
+const receiverPair = await call("/api/pairing/receiver", { method: "POST", body: JSON.stringify({}) });
+if (!/^[0-9]{8}$/.test(receiverPair.code || "") ||
+    !/^[a-f0-9]{32}$/.test(receiverPair.sessionId || "") ||
+    !/^[a-f0-9]{64}$/.test(receiverPair.receiverToken || "") ||
+    receiverPair.expiresInSeconds !== 600) {
+  throw new Error("Receiver pairing response is invalid.");
+}
+const senderPair = await call("/api/pairing/claim", {
+  method: "POST", body: JSON.stringify({ code: receiverPair.code })
+});
+if (senderPair.sessionId !== receiverPair.sessionId ||
+    !/^[a-f0-9]{64}$/.test(senderPair.senderToken || "")) {
+  throw new Error("Sender could not claim the one-time receiver code.");
+}
+const replay = await fetch(BASE + "/api/pairing/claim", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ code: receiverPair.code })
+});
+if (replay.status !== 404) throw new Error("A pairing code must not be reusable.");
+
+async function openPairSocket(token, role) {
+  const socket = new WebSocket(receiverPair.websocketUrl.replace("wss://", "ws://") +
+    `?token=${token}&role=${role}`);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+  return socket;
+}
+const receiverSocket = await openPairSocket(receiverPair.receiverToken, "receiver");
+const senderSocket = await openPairSocket(senderPair.senderToken, "sender");
+const waitFor = (socket, expectedType) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${expectedType}.`)), 5000);
+  socket.addEventListener("message", event => {
+    const message = JSON.parse(event.data);
+    if (message.type === expectedType) { clearTimeout(timer); resolve(message); }
+  });
+});
+const receiverRequest = waitFor(receiverSocket, "pair-request");
+senderSocket.send(JSON.stringify({ type: "pair-request", payload: { deviceName: "TORN sender" } }));
+if ((await receiverRequest).from !== "sender") throw new Error("Receiver did not receive sender consent request.");
+const senderAccepted = waitFor(senderSocket, "pair-accept");
+receiverSocket.send(JSON.stringify({ type: "pair-accept", payload: {} }));
+if ((await senderAccepted).from !== "receiver") throw new Error("Sender did not receive receiver consent.");
+receiverSocket.close();
+senderSocket.close();
+
+  const wrongRole = new WebSocket(receiverPair.websocketUrl.replace("wss://", "ws://") +
+  `?token=${receiverPair.receiverToken}&role=sender`);
+const wrongRoleResult = await new Promise(resolve => {
+  wrongRole.addEventListener("open", () => resolve("open"), { once: true });
+  wrongRole.addEventListener("error", () => resolve("rejected"), { once: true });
+  wrongRole.addEventListener("close", () => resolve("rejected"), { once: true });
+});
+if (wrongRoleResult !== "rejected") throw new Error("Receiver credentials must not authorize the sender role.");
+const wrongReceiverRole = new WebSocket(receiverPair.websocketUrl.replace("wss://", "ws://") +
+  `?token=${senderPair.senderToken}&role=receiver`);
+const wrongReceiverRoleResult = await new Promise(resolve => {
+  wrongReceiverRole.addEventListener("open", () => resolve("open"), { once: true });
+  wrongReceiverRole.addEventListener("error", () => resolve("rejected"), { once: true });
+  wrongReceiverRole.addEventListener("close", () => resolve("rejected"), { once: true });
+});
+if (wrongReceiverRoleResult !== "rejected") throw new Error("Sender credentials must not authorize the receiver role.");
+
+console.log("TORN Worker smoke test passed: create, invite, join approval, IP allocation, invite rotation and device revocation and one-time pairing.");

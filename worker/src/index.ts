@@ -5,7 +5,7 @@ interface Env {
 }
 
 type PeerRole = "sender" | "receiver";
-type SignalType = "offer" | "answer" | "ice" | "ready" | "reject" | "bye";
+type SignalType = "offer" | "answer" | "ice" | "ready" | "reject" | "bye" | "pair-request" | "pair-accept" | "pair-reject";
 
 type NetworkMember = { deviceId: string; deviceName: string; publicKey: string; ipAddress: string; tokenHash: string; joinedAt: number };
 type JoinRequest = { requestId: string; deviceName: string; publicKey: string; tokenHash: string; requestedAt: number; status: "pending" | "approved" | "rejected"; ipAddress?: string };
@@ -32,7 +32,7 @@ async function readJson(request: Request): Promise<Record<string, unknown> | nul
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const MAX_SIGNAL_BYTES = 64 * 1024;
 const ALLOWED_SIGNAL_TYPES = new Set<SignalType>([
-  "offer", "answer", "ice", "ready", "reject", "bye"
+  "offer", "answer", "ice", "ready", "reject", "bye", "pair-request", "pair-accept", "pair-reject"
 ]);
 
 function json(data: unknown, status = 200): Response {
@@ -50,6 +50,13 @@ function json(data: unknown, status = 200): Response {
 function randomHex(byteLength: number): string {
   const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function randomPairingCode(): string {
+  const limit = Math.floor(0x100000000 / 100000000) * 100000000;
+  const value = new Uint32Array(1);
+  do { crypto.getRandomValues(value); } while (value[0] >= limit);
+  return String(value[0] % 100000000).padStart(8, "0");
 }
 
 async function sha256Hex(value: string): Promise<string> {
@@ -78,7 +85,58 @@ export default {
     }
 
     if (url.pathname === "/health" && request.method === "GET") {
-      return json({ ok: true, service: "TORN", stage: "network-control-plane", features: ["signaling", "private-networks", "device-approval"] });
+      return json({ ok: true, service: "TORN", stage: "network-control-plane", features: ["signaling", "private-networks", "device-approval", "one-time-pairing", "receiver-consent"] });
+    }
+
+    if (url.pathname === "/api/pairing/receiver" && request.method === "POST") {
+      const body = await readJson(request);
+      const sessionId = randomHex(16);
+      const receiverToken = randomHex(32);
+      const expiresAt = Date.now() + 10 * 60 * 1000;
+      const code = randomPairingCode();
+      const codeHash = await sha256Hex(code);
+      const sessionStub = env.SESSIONS.getByName(sessionId);
+      const initialized = await sessionStub.fetch("https://session.internal/create", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tokenHash: await sha256Hex(receiverToken), expiresAt, paired: true })
+      });
+      if (!initialized.ok) return json({ error: "session_creation_failed" }, 500);
+      const pairStub = env.SESSIONS.getByName(`pair-${codeHash}`);
+      const registered = await pairStub.fetch("https://pair.internal/pair-create", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ codeHash, sessionId, expiresAt })
+      });
+      if (!registered.ok) return json({ error: "pair_code_creation_failed" }, 500);
+      return json({ code, sessionId, receiverToken, expiresAt, expiresInSeconds: 600,
+        websocketUrl: `wss://${url.host}/api/sessions/${sessionId}/ws` }, 201);
+    }
+
+    if (url.pathname === "/api/pairing/claim" && request.method === "POST") {
+      const body = await readJson(request);
+      const code = typeof body?.code === "string" ? body.code.trim() : "";
+      if (!/^[0-9]{8}$/.test(code)) return json({ error: "invalid_or_expired_code" }, 404);
+      const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+      const rateKey = await sha256Hex(ip);
+      const rateStub = env.SESSIONS.getByName(`pair-rate-${rateKey}`);
+      const rateResponse = await rateStub.fetch("https://pair.internal/rate-limit", { method: "POST" });
+      if (rateResponse.status === 429) return json({ error: "too_many_code_attempts" }, 429);
+      const codeHash = await sha256Hex(code);
+      const pairStub = env.SESSIONS.getByName(`pair-${codeHash}`);
+      const claimed = await pairStub.fetch("https://pair.internal/pair-claim", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ codeHash })
+      });
+      const pairData = await claimed.json() as Record<string, unknown>;
+      if (!claimed.ok || typeof pairData.sessionId !== "string") return json({ error: "invalid_or_expired_code" }, 404);
+      const senderToken = randomHex(32);
+      const sessionStub = env.SESSIONS.getByName(pairData.sessionId);
+      const authorized = await sessionStub.fetch("https://session.internal/claim-sender", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ senderTokenHash: await sha256Hex(senderToken) })
+      });
+      if (!authorized.ok) return json({ error: "pairing_already_used" }, 409);
+      return json({ sessionId: pairData.sessionId, senderToken, expiresAt: pairData.expiresAt,
+        websocketUrl: `wss://${url.host}/api/sessions/${pairData.sessionId}/ws` }, 200);
     }
 
     if (url.pathname === "/api/sessions" && request.method === "POST") {
@@ -179,8 +237,70 @@ export class TransferSession extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
+    if (url.pathname === "/rate-limit" && request.method === "POST") {
+      const now = Date.now();
+      const allowed = await this.ctx.storage.transaction(async txn => {
+        const state = await txn.get<{ windowStartedAt: number; count: number }>("rate");
+        const current = !state || now - state.windowStartedAt >= 10 * 60 * 1000
+          ? { windowStartedAt: now, count: 0 } : state;
+        current.count += 1;
+        await txn.put("rate", current);
+        return current.count <= 10;
+      });
+      return new Response(allowed ? "ok" : "rate_limited", { status: allowed ? 200 : 429 });
+    }
+
+    if (url.pathname === "/pair-create" && request.method === "POST") {
+      const body = await request.json() as { codeHash?: string; sessionId?: string; expiresAt?: number };
+      if (!body.codeHash || !/^[a-f0-9]{64}$/.test(body.codeHash) ||
+          !body.sessionId || !validSessionId(body.sessionId) ||
+          typeof body.expiresAt !== "number" || body.expiresAt <= Date.now()) {
+        return new Response("invalid_pair", { status: 400 });
+      }
+      if (await this.ctx.storage.get("pair")) return new Response("already_created", { status: 409 });
+      await this.ctx.storage.put("pair", { codeHash: body.codeHash, sessionId: body.sessionId,
+        expiresAt: body.expiresAt, attempts: 0, consumed: false });
+      await this.ctx.storage.setAlarm(body.expiresAt);
+      return new Response("created", { status: 201 });
+    }
+
+    if (url.pathname === "/pair-claim" && request.method === "POST") {
+      const body = await request.json() as { codeHash?: string };
+      const result = await this.ctx.storage.transaction(async txn => {
+        const pair = await txn.get<{ codeHash: string; sessionId: string; expiresAt: number; attempts: number; consumed: boolean }>("pair");
+        if (!pair || pair.expiresAt <= Date.now() || pair.consumed ||
+            typeof body.codeHash !== "string" || !safeEqual(pair.codeHash, body.codeHash)) {
+          if (pair && !pair.consumed && pair.expiresAt > Date.now()) {
+            pair.attempts += 1;
+            if (pair.attempts >= 5) pair.consumed = true;
+            await txn.put("pair", pair);
+          }
+          return null;
+        }
+        pair.consumed = true;
+        await txn.put("pair", pair);
+        return { sessionId: pair.sessionId, expiresAt: pair.expiresAt };
+      });
+      return result ? json(result) : json({ error: "invalid_or_expired_code" }, 404);
+    }
+
+    if (url.pathname === "/claim-sender" && request.method === "POST") {
+      const body = await request.json() as { senderTokenHash?: string };
+      if (!body.senderTokenHash || !/^[a-f0-9]{64}$/.test(body.senderTokenHash)) {
+        return new Response("invalid_sender_token", { status: 400 });
+      }
+      const result = await this.ctx.storage.transaction(async txn => {
+        const session = await txn.get<{ tokenHash: string; expiresAt: number; senderTokenHash?: string }>("session");
+        if (!session || session.expiresAt <= Date.now() || session.senderTokenHash) return false;
+        session.senderTokenHash = body.senderTokenHash;
+        await txn.put("session", session);
+        return true;
+      });
+      return new Response(result ? "claimed" : "already_claimed", { status: result ? 200 : 409 });
+    }
+
     if (url.pathname === "/create" && request.method === "POST") {
-      const body = await request.json() as { tokenHash?: string; expiresAt?: number };
+      const body = await request.json() as { tokenHash?: string; expiresAt?: number; paired?: boolean };
       if (!body.tokenHash || !/^[a-f0-9]{64}$/.test(body.tokenHash) ||
           typeof body.expiresAt !== "number" || body.expiresAt <= Date.now()) {
         return new Response("invalid_session", { status: 400 });
@@ -191,7 +311,8 @@ export class TransferSession extends DurableObject<Env> {
 
       await this.ctx.storage.put("session", {
         tokenHash: body.tokenHash,
-        expiresAt: body.expiresAt
+        expiresAt: body.expiresAt,
+        paired: body.paired === true
       });
       await this.ctx.storage.setAlarm(body.expiresAt);
       return new Response("created", { status: 201 });
@@ -220,9 +341,12 @@ export class TransferSession extends DurableObject<Env> {
       return new Response("unauthorized", { status: 401 });
     }
 
-    const stored = await this.ctx.storage.get<{ tokenHash: string; expiresAt: number }>("session");
+    const stored = await this.ctx.storage.get<{ tokenHash: string; senderTokenHash?: string; expiresAt: number; paired?: boolean }>("session");
+    const expectedTokenHash = stored?.paired
+      ? (role === "sender" ? stored.senderTokenHash : stored.tokenHash)
+      : stored?.tokenHash;
     if (!stored || stored.expiresAt <= Date.now() ||
-        !safeEqual(await sha256Hex(token), stored.tokenHash)) {
+        !expectedTokenHash || !safeEqual(await sha256Hex(token), expectedTokenHash)) {
       return new Response("session_invalid_or_expired", { status: 401 });
     }
 

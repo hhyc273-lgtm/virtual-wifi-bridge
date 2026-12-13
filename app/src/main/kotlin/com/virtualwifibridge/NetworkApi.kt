@@ -13,6 +13,26 @@ class NetworkApi {
     fun createSignalingSession(): JSONObject =
         request("POST", "/api/sessions", body = JSONObject())
 
+    /** Creates a receiver invitation. The short code is single-use; the session token stays private. */
+    fun createReceiverPairing(): PairingInvitation {
+        val response = request("POST", "/api/pairing/receiver", body = JSONObject())
+        val sessionJson = JSONObject(response.toString())
+            .put("token", response.getString("receiverToken"))
+        return PairingInvitation(
+            code = response.getString("code"),
+            session = SignalingSession.fromJson(sessionJson)
+        )
+    }
+
+    /** Claims a receiver's short-lived code and returns sender-only signaling credentials. */
+    fun claimReceiverPairing(code: String): SignalingSession {
+        val response = request("POST", "/api/pairing/claim",
+            body = JSONObject().put("code", code.trim()))
+        val sessionJson = JSONObject(response.toString())
+            .put("token", response.getString("senderToken"))
+        return SignalingSession.fromJson(sessionJson)
+    }
+
     fun createNetwork(publicKey: String, deviceName: String): JSONObject =
         request("POST", "/api/networks", body = JSONObject()
             .put("publicKey", publicKey)
@@ -93,6 +113,9 @@ class NetworkApi {
         "device_already_registered" -> "هذا الجهاز مسجل أو لديه طلب انضمام مسبق."
         "owner_authorization_required" -> "لا تملك صلاحية إدارة هذه الشبكة."
         "request_not_found" -> "طلب الانضمام لم يعد متاحاً."
+        "invalid_or_expired_code" -> "رمز الاستقبال غير صحيح أو انتهت صلاحيته."
+        "too_many_code_attempts" -> "تم تجاوز عدد المحاولات. انتظر قليلاً ثم حاول مجدداً."
+        "pairing_already_used" -> "تم استخدام رمز الاستقبال مسبقاً."
         "invalid_member_token" -> "بيانات عضوية الشبكة غير صالحة."
         else -> "تعذر تنفيذ الطلب: $code"
     }
