@@ -1,0 +1,402 @@
+var __defProp = Object.defineProperty;
+var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
+
+// src/index.ts
+import { DurableObject } from "cloudflare:workers";
+var MAX_NETWORK_MEMBERS = 32;
+function validNetworkId(value) {
+  return /^[a-f0-9]{24}$/.test(value);
+}
+__name(validNetworkId, "validNetworkId");
+function bearer(request) {
+  const value = request.headers.get("Authorization") ?? "";
+  return value.startsWith("Bearer ") ? value.slice(7) : "";
+}
+__name(bearer, "bearer");
+function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+__name(safeEqual, "safeEqual");
+function cleanDeviceName(value) {
+  if (typeof value !== "string") return "\u062C\u0647\u0627\u0632";
+  return value.trim().replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 48) || "\u062C\u0647\u0627\u0632";
+}
+__name(cleanDeviceName, "cleanDeviceName");
+function validPublicKey(value) {
+  return typeof value === "string" && /^[A-Za-z0-9+/]{42,44}={0,2}$/.test(value);
+}
+__name(validPublicKey, "validPublicKey");
+async function readJson(request) {
+  try {
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).byteLength > 8192) return null;
+    const value = JSON.parse(raw);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+__name(readJson, "readJson");
+var SESSION_TTL_MS = 30 * 60 * 1e3;
+var MAX_SIGNAL_BYTES = 64 * 1024;
+var ALLOWED_SIGNAL_TYPES = /* @__PURE__ */ new Set([
+  "offer",
+  "answer",
+  "ice",
+  "ready",
+  "reject",
+  "bye"
+]);
+function json(data, status = 200) {
+  return Response.json(data, {
+    status,
+    headers: {
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization"
+    }
+  });
+}
+__name(json, "json");
+function randomHex(byteLength) {
+  const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+__name(randomHex, "randomHex");
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+__name(sha256Hex, "sha256Hex");
+var index_default = {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization",
+          "Access-Control-Max-Age": "86400"
+        }
+      });
+    }
+    if (url.pathname === "/health" && request.method === "GET") {
+      return json({ ok: true, service: "TORN", stage: "network-control-plane", features: ["signaling", "private-networks", "device-approval"] });
+    }
+    if (url.pathname === "/api/sessions" && request.method === "POST") {
+      const sessionId = randomHex(16);
+      const token = randomHex(32);
+      const expiresAt = Date.now() + SESSION_TTL_MS;
+      const stub = env.SESSIONS.getByName(sessionId);
+      const initResponse = await stub.fetch("https://session.internal/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tokenHash: await sha256Hex(token), expiresAt })
+      });
+      if (!initResponse.ok) {
+        return json({ error: "session_creation_failed" }, 500);
+      }
+      return json({
+        sessionId,
+        token,
+        expiresAt,
+        expiresInSeconds: Math.floor(SESSION_TTL_MS / 1e3),
+        websocketUrl: `wss://${url.host}/api/sessions/${sessionId}/ws`
+      }, 201);
+    }
+    if (url.pathname === "/api/networks" && request.method === "POST") {
+      const body = await readJson(request);
+      if (!body || !validPublicKey(body.publicKey)) return json({ error: "valid_public_key_required" }, 400);
+      const networkId = randomHex(12);
+      const ownerToken = randomHex(32);
+      const inviteSecret = randomHex(16);
+      const stub = env.SESSIONS.getByName(`network-${networkId}`);
+      const created = await stub.fetch("https://network.internal/network-create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ networkId, ownerTokenHash: await sha256Hex(ownerToken), inviteSecretHash: await sha256Hex(inviteSecret), publicKey: body.publicKey, deviceName: cleanDeviceName(body.deviceName) })
+      });
+      if (!created.ok) return json({ error: "network_creation_failed" }, 500);
+      return json({ networkId, ownerToken, inviteCode: `${networkId}.${inviteSecret}`, ipAddress: "10.77.0.1", status: "created" }, 201);
+    }
+    if (url.pathname === "/api/networks/join" && request.method === "POST") {
+      const body = await readJson(request);
+      const inviteCode = typeof body?.inviteCode === "string" ? body.inviteCode.trim() : "";
+      const match2 = inviteCode.match(/^([a-f0-9]{24})\.([a-f0-9]{32})$/);
+      if (!match2 || !validPublicKey(body?.publicKey)) return json({ error: "invalid_invite_or_public_key" }, 400);
+      const memberToken = randomHex(32);
+      const stub = env.SESSIONS.getByName(`network-${match2[1]}`);
+      const joined = await stub.fetch("https://network.internal/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inviteSecretHash: await sha256Hex(match2[2]), tokenHash: await sha256Hex(memberToken), publicKey: body.publicKey, deviceName: cleanDeviceName(body.deviceName) })
+      });
+      const data = await joined.json();
+      if (!joined.ok) return json(data, joined.status);
+      return json({ networkId: match2[1], memberToken, requestId: data.requestId, status: "pending" }, 201);
+    }
+    const networkMatch = url.pathname.match(/^\/api\/networks\/([a-f0-9]{24})\/(members|approve|reject|status|rotate-invite|remove)$/);
+    if (networkMatch) {
+      const [, networkId, action] = networkMatch;
+      const stub = env.SESSIONS.getByName(`network-${networkId}`);
+      const headers = new Headers({ "Authorization": `Bearer ${bearer(request)}` });
+      let body = request.method === "POST" ? await request.text() : void 0;
+      if (action === "rotate-invite" && request.method === "POST") {
+        const inviteSecret = randomHex(16);
+        body = JSON.stringify({ inviteSecretHash: await sha256Hex(inviteSecret) });
+        headers.set("Content-Type", "application/json");
+        const rotated = await stub.fetch(new Request("https://network.internal/rotate-invite", { method: "POST", headers, body }));
+        if (!rotated.ok) return new Response(await rotated.text(), { status: rotated.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+        return json({ inviteCode: `${networkId}.${inviteSecret}` });
+      }
+      if (body !== void 0) headers.set("Content-Type", "application/json");
+      const result = await stub.fetch(new Request(`https://network.internal/${action}`, { method: request.method, headers, body }));
+      return new Response(await result.text(), { status: result.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+    }
+    const match = url.pathname.match(/^\/api\/sessions\/([a-f0-9]{32})\/ws$/);
+    if (match && request.method === "GET") {
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+        return json({ error: "websocket_upgrade_required" }, 426);
+      }
+      const stub = env.SESSIONS.getByName(match[1]);
+      const internalUrl = new URL("https://session.internal/ws");
+      internalUrl.search = url.search;
+      return stub.fetch(new Request(internalUrl, request));
+    }
+    return json({ error: "not_found" }, 404);
+  }
+};
+var TransferSession = class extends DurableObject {
+  static {
+    __name(this, "TransferSession");
+  }
+  constructor(ctx, env) {
+    super(ctx, env);
+  }
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/create" && request.method === "POST") {
+      const body = await request.json();
+      if (!body.tokenHash || !/^[a-f0-9]{64}$/.test(body.tokenHash) || typeof body.expiresAt !== "number" || body.expiresAt <= Date.now()) {
+        return new Response("invalid_session", { status: 400 });
+      }
+      const existing = await this.ctx.storage.get("session");
+      if (existing) return new Response("already_created", { status: 409 });
+      await this.ctx.storage.put("session", {
+        tokenHash: body.tokenHash,
+        expiresAt: body.expiresAt
+      });
+      await this.ctx.storage.setAlarm(body.expiresAt);
+      return new Response("created", { status: 201 });
+    }
+    if (url.pathname === "/network-create" && request.method === "POST") return this.createNetwork(request);
+    if (url.pathname === "/join" && request.method === "POST") return this.joinNetwork(request);
+    if (url.pathname === "/members" && request.method === "GET") return this.listMembers(request);
+    if (url.pathname === "/approve" && request.method === "POST") return this.approveRequest(request);
+    if (url.pathname === "/reject" && request.method === "POST") return this.rejectRequest(request);
+    if (url.pathname === "/status" && request.method === "GET") return this.memberStatus(request);
+    if (url.pathname === "/rotate-invite" && request.method === "POST") return this.rotateInvite(request);
+    if (url.pathname === "/remove" && request.method === "POST") return this.removeMember(request);
+    if (url.pathname !== "/ws" || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return new Response("not_found", { status: 404 });
+    }
+    const token = url.searchParams.get("token") ?? "";
+    const role = url.searchParams.get("role");
+    if (!token || role !== "sender" && role !== "receiver") {
+      return new Response("unauthorized", { status: 401 });
+    }
+    const stored = await this.ctx.storage.get("session");
+    if (!stored || stored.expiresAt <= Date.now() || !safeEqual(await sha256Hex(token), stored.tokenHash)) {
+      return new Response("session_invalid_or_expired", { status: 401 });
+    }
+    if (this.ctx.getWebSockets(role).length > 0) {
+      return new Response("role_already_connected", { status: 409 });
+    }
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    this.ctx.acceptWebSocket(server, [role]);
+    server.serializeAttachment({ role, connectedAt: Date.now() });
+    return new Response(null, {
+      status: 101,
+      webSocket: client
+    });
+  }
+  async createNetwork(request) {
+    const body = await readJson(request);
+    if (!body || typeof body.networkId !== "string" || !validNetworkId(body.networkId) || typeof body.ownerTokenHash !== "string" || !/^[a-f0-9]{64}$/.test(body.ownerTokenHash) || typeof body.inviteSecretHash !== "string" || !/^[a-f0-9]{64}$/.test(body.inviteSecretHash) || !validPublicKey(body.publicKey)) return json({ error: "invalid_network_data" }, 400);
+    if (await this.ctx.storage.get("network")) return json({ error: "network_exists" }, 409);
+    const now = Date.now();
+    const record = {
+      networkId: body.networkId,
+      ownerTokenHash: body.ownerTokenHash,
+      inviteSecretHash: body.inviteSecretHash,
+      members: [{ deviceId: "owner", deviceName: cleanDeviceName(body.deviceName), publicKey: body.publicKey, ipAddress: "10.77.0.1", tokenHash: body.ownerTokenHash, joinedAt: now }],
+      requests: []
+    };
+    await this.ctx.storage.put("network", record);
+    return json({ ok: true }, 201);
+  }
+  async joinNetwork(request) {
+    const body = await readJson(request);
+    const record = await this.ctx.storage.get("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    if (!body || typeof body.inviteSecretHash !== "string" || !safeEqual(body.inviteSecretHash, record.inviteSecretHash) || typeof body.tokenHash !== "string" || !/^[a-f0-9]{64}$/.test(body.tokenHash) || !validPublicKey(body.publicKey)) {
+      return json({ error: "invalid_invite" }, 403);
+    }
+    if (record.members.length + record.requests.filter((r) => r.status === "pending").length >= MAX_NETWORK_MEMBERS) return json({ error: "network_full" }, 409);
+    if (record.members.some((m) => m.publicKey === body.publicKey) || record.requests.some((r) => r.publicKey === body.publicKey && r.status === "pending")) {
+      return json({ error: "device_already_registered" }, 409);
+    }
+    const requestId = randomHex(12);
+    record.requests.push({ requestId, deviceName: cleanDeviceName(body.deviceName), publicKey: body.publicKey, tokenHash: body.tokenHash, requestedAt: Date.now(), status: "pending" });
+    await this.ctx.storage.put("network", record);
+    return json({ requestId, status: "pending" }, 201);
+  }
+  async isNetworkOwner(request, record) {
+    const token = bearer(request);
+    return !!token && safeEqual(await sha256Hex(token), record.ownerTokenHash);
+  }
+  async listMembers(request) {
+    const record = await this.ctx.storage.get("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    if (!await this.isNetworkOwner(request, record)) return json({ error: "owner_authorization_required" }, 403);
+    return json({
+      networkId: record.networkId,
+      members: record.members.map(({ tokenHash: _secret, ...member }) => member),
+      pendingRequests: record.requests.filter((r) => r.status === "pending").map((r) => ({ requestId: r.requestId, deviceName: r.deviceName, publicKey: r.publicKey, requestedAt: r.requestedAt }))
+    });
+  }
+  async approveRequest(request) {
+    const record = await this.ctx.storage.get("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    if (!await this.isNetworkOwner(request, record)) return json({ error: "owner_authorization_required" }, 403);
+    const body = await readJson(request);
+    const req = record.requests.find((r) => r.requestId === body?.requestId && r.status === "pending");
+    if (!req) return json({ error: "request_not_found" }, 404);
+    if (record.members.length >= MAX_NETWORK_MEMBERS) return json({ error: "network_full" }, 409);
+    const used = new Set(record.members.map((m) => m.ipAddress));
+    let host = 2;
+    while (host <= 254 && used.has(`10.77.0.${host}`)) host++;
+    if (host > 254) return json({ error: "ip_pool_exhausted" }, 409);
+    const ipAddress = `10.77.0.${host}`;
+    record.members.push({ deviceId: randomHex(8), deviceName: req.deviceName, publicKey: req.publicKey, ipAddress, tokenHash: req.tokenHash, joinedAt: Date.now() });
+    req.status = "approved";
+    req.ipAddress = ipAddress;
+    await this.ctx.storage.put("network", record);
+    return json({ ok: true, ipAddress });
+  }
+  async rejectRequest(request) {
+    const record = await this.ctx.storage.get("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    if (!await this.isNetworkOwner(request, record)) return json({ error: "owner_authorization_required" }, 403);
+    const body = await readJson(request);
+    const req = record.requests.find((r) => r.requestId === body?.requestId && r.status === "pending");
+    if (!req) return json({ error: "request_not_found" }, 404);
+    req.status = "rejected";
+    await this.ctx.storage.put("network", record);
+    return json({ ok: true });
+  }
+  async rotateInvite(request) {
+    const record = await this.ctx.storage.get("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    if (!await this.isNetworkOwner(request, record)) return json({ error: "owner_authorization_required" }, 403);
+    const body = await readJson(request);
+    if (!body || typeof body.inviteSecretHash !== "string" || !/^[a-f0-9]{64}$/.test(body.inviteSecretHash)) {
+      return json({ error: "invalid_invite_secret" }, 400);
+    }
+    record.inviteSecretHash = body.inviteSecretHash;
+    await this.ctx.storage.put("network", record);
+    return json({ ok: true });
+  }
+  async removeMember(request) {
+    const record = await this.ctx.storage.get("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    if (!await this.isNetworkOwner(request, record)) return json({ error: "owner_authorization_required" }, 403);
+    const body = await readJson(request);
+    const deviceId = typeof body?.deviceId === "string" ? body.deviceId : "";
+    if (!deviceId || deviceId === "owner") return json({ error: "invalid_device_id" }, 400);
+    const index = record.members.findIndex((member) => member.deviceId === deviceId);
+    if (index < 0) return json({ error: "device_not_found" }, 404);
+    const [removed] = record.members.splice(index, 1);
+    record.requests = record.requests.filter((joinRequest) => joinRequest.tokenHash !== removed.tokenHash);
+    await this.ctx.storage.put("network", record);
+    return json({ ok: true });
+  }
+  async memberStatus(request) {
+    const record = await this.ctx.storage.get("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    const tokenHash = await sha256Hex(bearer(request));
+    const member = record.members.find((m) => safeEqual(m.tokenHash, tokenHash));
+    if (member) return json({ status: "approved", deviceName: member.deviceName, ipAddress: member.ipAddress, membersCount: record.members.length });
+    const req = record.requests.find((r) => safeEqual(r.tokenHash, tokenHash));
+    if (!req) return json({ error: "invalid_member_token" }, 403);
+    return json({ status: req.status, deviceName: req.deviceName, ipAddress: req.ipAddress ?? null });
+  }
+  async webSocketMessage(socket, message) {
+    const role = socket.deserializeAttachment()?.role;
+    if (role !== "sender" && role !== "receiver") {
+      socket.close(1008, "invalid_peer");
+      return;
+    }
+    const raw = typeof message === "string" ? message : new TextDecoder().decode(message);
+    if (new TextEncoder().encode(raw).byteLength > MAX_SIGNAL_BYTES) {
+      socket.close(1009, "message_too_large");
+      return;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      socket.close(1007, "invalid_json");
+      return;
+    }
+    if (!parsed.type || !ALLOWED_SIGNAL_TYPES.has(parsed.type)) {
+      socket.close(1008, "unsupported_signal");
+      return;
+    }
+    const envelope = JSON.stringify({
+      type: parsed.type,
+      from: role,
+      payload: parsed.payload ?? null
+    });
+    for (const peer of this.ctx.getWebSockets(role === "sender" ? "receiver" : "sender")) {
+      try {
+        peer.send(envelope);
+      } catch {
+      }
+    }
+  }
+  async webSocketClose(socket) {
+    try {
+      socket.close();
+    } catch {
+    }
+  }
+  async webSocketError(socket) {
+    try {
+      socket.close(1011, "socket_error");
+    } catch {
+    }
+  }
+  async alarm() {
+    for (const socket of this.ctx.getWebSockets()) {
+      try {
+        socket.close(1e3, "session_expired");
+      } catch {
+      }
+    }
+    await this.ctx.storage.deleteAll();
+  }
+};
+export {
+  TransferSession,
+  index_default as default
+};
+//# sourceMappingURL=index.js.map
