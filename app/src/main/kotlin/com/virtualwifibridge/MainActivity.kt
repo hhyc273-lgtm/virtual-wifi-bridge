@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +44,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import android.os.Build
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 
 private val TornBlue = Color(0xFF62B6F5)
 private val TornBlueDark = Color(0xFF1976C9)
@@ -94,7 +100,7 @@ private fun TornLogoMark() {
 }
 
 @Composable
-private fun TornCard(content: @Composable () -> Unit) {
+private fun TornCard(content: @Composable ColumnScope.() -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = TornWhite,
@@ -115,16 +121,63 @@ private fun TornHome() {
     var joinCode by remember { mutableStateOf("") }
     var selectedFile by remember { mutableStateOf<String?>(null) }
     var devicePublicKey by remember { mutableStateOf<String?>(null) }
+
     var identityError by remember { mutableStateOf(false) }
+    var networkCredentials by remember { mutableStateOf<StoredNetworkCredentials?>(null) }
+    var networkStatus by remember { mutableStateOf("لم تنشئ شبكة بعد.") }
+    var networkIp by remember { mutableStateOf("") }
+    var networkMembers by remember { mutableStateOf(emptyList<String>()) }
+    var pendingRequests by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
+    var networkBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val identityStore = remember(context) { DeviceIdentityStore(context) }
+    val networkApi = remember { NetworkApi() }
+    val scope = rememberCoroutineScope()
+
+    suspend fun refreshNetworkState(credentials: StoredNetworkCredentials) {
+        val status = withContext(Dispatchers.IO) { networkApi.getStatus(credentials) }
+        networkIp = status.optString("ipAddress")
+        networkStatus = when (status.optString("status")) {
+            "approved" -> "تم قبول هذا الجهاز وتخصيص عنوان IP. نفق البيانات قيد التطوير."
+            "rejected" -> "تم رفض طلب الانضمام من مالك الشبكة."
+            else -> "طلب الانضمام قيد انتظار موافقة مالك الشبكة."
+        }
+        if (credentials.isOwner) {
+            val data = withContext(Dispatchers.IO) { networkApi.getMembers(credentials) }
+            val members = data.optJSONArray("members")
+            networkMembers = if (members == null) emptyList() else
+                (0 until members.length()).map { index ->
+                    val item = members.getJSONObject(index)
+                    "${item.optString("deviceName")} — ${item.optString("ipAddress")}"
+                }
+            val pending = data.optJSONArray("pendingRequests")
+            pendingRequests = if (pending == null) emptyList() else
+                (0 until pending.length()).map { index ->
+                    val item = pending.getJSONObject(index)
+                    item.optString("requestId") to item.optString("deviceName")
+                }
+        }
+    }
 
     LaunchedEffect(Unit) {
         try {
             devicePublicKey = withContext(Dispatchers.IO) {
-                DeviceIdentityStore(context).getOrCreatePublicKey()
+                identityStore.getOrCreatePublicKey()
             }
         } catch (_: Exception) {
             identityError = true
+        }
+    }
+
+    LaunchedEffect(devicePublicKey) {
+        if (devicePublicKey != null) {
+            try {
+                val saved = withContext(Dispatchers.IO) { identityStore.loadNetworkCredentials() }
+                networkCredentials = saved
+                if (saved != null) refreshNetworkState(saved)
+            } catch (error: Exception) {
+                networkStatus = error.message ?: "تعذر استعادة بيانات الشبكة."
+            }
         }
     }
 
@@ -138,6 +191,7 @@ private fun TornHome() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 22.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -194,6 +248,157 @@ private fun TornHome() {
                 }
             }
 
+
+            TornCard {
+                Text("الشبكة الخاصة", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(networkStatus, color = TornMuted, fontSize = 13.sp)
+                if (networkIp.isNotBlank()) {
+                    Text("عنوان IP الافتراضي: $networkIp", color = TornInk, fontWeight = FontWeight.SemiBold)
+                }
+                if (networkCredentials?.isOwner == true && !networkCredentials?.inviteCode.isNullOrBlank()) {
+                    Text("رمز دعوة الأجهزة:", color = TornMuted, fontSize = 12.sp)
+                    Text(networkCredentials?.inviteCode.orEmpty(), color = TornBlueDark, fontSize = 13.sp)
+                }
+                if (networkCredentials == null) {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                networkBusy = true
+                                try {
+                                    val key = devicePublicKey ?: error("هوية الجهاز لم تجهز بعد.")
+                                    val result = withContext(Dispatchers.IO) {
+                                        networkApi.createNetwork(key, Build.MODEL ?: "Android")
+                                    }
+                                    val credentials = StoredNetworkCredentials(
+                                        networkId = result.getString("networkId"),
+                                        token = result.getString("ownerToken"),
+                                        isOwner = true,
+                                        inviteCode = result.getString("inviteCode"),
+                                        requestId = null
+                                    )
+                                    withContext(Dispatchers.IO) { identityStore.saveNetworkCredentials(credentials) }
+                                    networkCredentials = credentials
+                                    refreshNetworkState(credentials)
+                                } catch (error: Exception) {
+                                    networkStatus = error.message ?: "تعذر إنشاء الشبكة."
+                                } finally {
+                                    networkBusy = false
+                                }
+                            }
+                        },
+                        enabled = !networkBusy && devicePublicKey != null,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = TornBlueDark, contentColor = TornWhite)
+                    ) {
+                        Text(if (networkBusy) "جارٍ إنشاء الشبكة..." else "إنشاء شبكة خاصة")
+                    }
+                    OutlinedTextField(
+                        value = joinCode,
+                        onValueChange = { joinCode = it.take(64) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("رمز دعوة الشبكة") },
+                        placeholder = { Text("أدخل الرمز الذي أرسله لك صاحب الشبكة") }
+                    )
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                networkBusy = true
+                                try {
+                                    val key = devicePublicKey ?: error("هوية الجهاز لم تجهز بعد.")
+                                    val result = withContext(Dispatchers.IO) {
+                                        networkApi.joinNetwork(joinCode, key, Build.MODEL ?: "Android")
+                                    }
+                                    val credentials = StoredNetworkCredentials(
+                                        networkId = result.getString("networkId"),
+                                        token = result.getString("memberToken"),
+                                        isOwner = false,
+                                        inviteCode = null,
+                                        requestId = result.getString("requestId")
+                                    )
+                                    withContext(Dispatchers.IO) { identityStore.saveNetworkCredentials(credentials) }
+                                    networkCredentials = credentials
+                                    refreshNetworkState(credentials)
+                                } catch (error: Exception) {
+                                    networkStatus = error.message ?: "تعذر إرسال طلب الانضمام."
+                                } finally {
+                                    networkBusy = false
+                                }
+                            }
+                        },
+                        enabled = !networkBusy && devicePublicKey != null && joinCode.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("طلب الانضمام إلى الشبكة")
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                networkBusy = true
+                                try {
+                                    refreshNetworkState(networkCredentials!!)
+                                } catch (error: Exception) {
+                                    networkStatus = error.message ?: "تعذر تحديث حالة الشبكة."
+                                } finally {
+                                    networkBusy = false
+                                }
+                            }
+                        },
+                        enabled = !networkBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text(if (networkBusy) "جارٍ التحديث..." else "تحديث حالة الشبكة")
+                    }
+                    if (networkMembers.isNotEmpty()) {
+                        Text("أجهزة الشبكة", color = TornBlueDark, fontWeight = FontWeight.Bold)
+                        networkMembers.forEach { member ->
+                            Text("• $member", color = TornInk, fontSize = 13.sp)
+                        }
+                    }
+                    if (pendingRequests.isNotEmpty()) {
+                        Text("طلبات الانضمام", color = TornBlueDark, fontWeight = FontWeight.Bold)
+                        pendingRequests.forEach { (requestId, deviceName) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(deviceName, modifier = Modifier.weight(1f), color = TornInk, fontSize = 13.sp)
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            networkBusy = true
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    networkApi.approve(networkCredentials!!, requestId)
+                                                }
+                                                refreshNetworkState(networkCredentials!!)
+                                            } catch (error: Exception) {
+                                                networkStatus = error.message ?: "تعذرت الموافقة على الجهاز."
+                                            } finally {
+                                                networkBusy = false
+                                            }
+                                        }
+                                    },
+                                    enabled = !networkBusy
+                                ) {
+                                    Text("قبول")
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "إدارة الشبكة والدعوات متصلة بالخادم. تخصيص عنوان IP إداري فقط؛ تمرير البيانات عبر VPN لم يُفعّل بعد.",
+                    color = TornMuted,
+                    fontSize = 11.sp
+                )
+            }
+
             TornCard {
                 Text("إرسال ملف", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text(
@@ -246,7 +451,6 @@ private fun TornHome() {
                     fontSize = 13.sp
                 )
             }
-            Spacer(Modifier.weight(1f))
             Text(
                 "شبكة خاصة مشفّرة • اتصال مباشر أولاً",
                 color = TornMuted,
