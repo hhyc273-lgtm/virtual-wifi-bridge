@@ -40,7 +40,7 @@ object FileTransferProtocol {
         validTransferSize(size) && offset in 0..size
 }
 
-class FileTransferServer(private val context: Context, private val localOverlayIp: String) : AutoCloseable {
+class FileTransferServer(private val context: Context, private val localOverlayIp: String, private val expectedPeerIp: String) : AutoCloseable {
     interface Listener {
         fun onStatus(message: String)
         fun onCompleted(file: File)
@@ -78,6 +78,7 @@ class FileTransferServer(private val context: Context, private val localOverlayI
 
     private fun handle(socket: Socket, listener: Listener) {
         socket.use { peer ->
+            require(peer.inetAddress.hostAddress == expectedPeerIp) { "رفض اتصالاً من عنوان ليس الجهاز المقترن." }
             peer.soTimeout = 120_000
             val input = DataInputStream(BufferedInputStream(peer.getInputStream()))
             val output = DataOutputStream(BufferedOutputStream(peer.getOutputStream()))
