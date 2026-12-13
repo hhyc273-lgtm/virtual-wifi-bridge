@@ -3,6 +3,8 @@ package com.virtualwifibridge
 import android.os.Bundle
 import android.app.Activity
 import android.net.VpnService
+import android.net.Uri
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -126,6 +128,9 @@ private fun TornCard(content: @Composable ColumnScope.() -> Unit) {
 private fun TornHome() {
     var joinCode by remember { mutableStateOf("") }
     var selectedFile by remember { mutableStateOf<String?>(null) }
+    var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
+    var transferStatus by remember { mutableStateOf("نقل الملفات يتطلب مصافحة WireGuard ناجحة.") }
+    var fileServer by remember { mutableStateOf<FileTransferServer?>(null) }
     var devicePublicKey by remember { mutableStateOf<String?>(null) }
 
     var identityError by remember { mutableStateOf(false) }
@@ -183,6 +188,9 @@ private fun TornHome() {
     }
     DisposableEffect(udpProbe) {
         onDispose { udpProbe?.close() }
+    }
+    DisposableEffect(fileServer) {
+        onDispose { fileServer?.close() }
     }
 
     LaunchedEffect(vpnController, remotePublicKey) {
@@ -355,6 +363,7 @@ private fun TornHome() {
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
+        selectedFileUri = uri
         selectedFile = uri?.lastPathSegment ?: if (uri != null) "تم اختيار الملف" else null
     }
 
@@ -891,23 +900,95 @@ private fun TornHome() {
             }
 
             TornCard {
-                Text("ملفات الشبكة", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("نقل الملفات عبر الشبكة الخاصة", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text(
-                    selectedFile ?: "اختر ملفاً من هاتفك. النقل الفعلي عبر الشبكة سيُضاف في مرحلة لاحقة.",
+                    selectedFile ?: "اختر ملفاً لإرساله إلى الجهاز المتصل. الملفات المستلمة تحفظ في مجلد تنزيلات TORN الخاص بالتطبيق.",
                     color = TornMuted,
-                    fontSize = 14.sp
+                    fontSize = 13.sp
                 )
+                Text(transferStatus, color = TornInk, fontSize = 12.sp)
                 Button(
                     onClick = { filePicker.launch(arrayOf("*/*")) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = TornBlue,
-                        contentColor = TornInk
-                    )
-                ) {
-                    Text("اختيار ملف", fontWeight = FontWeight.Bold)
-                }
+                    colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
+                ) { Text("اختيار ملف للإرسال", fontWeight = FontWeight.Bold) }
+                Button(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                val peerKey = remotePublicKey ?: error("لم يتم التحقق من هوية الجهاز الآخر.")
+                                val stats = withContext(Dispatchers.IO) { vpnController.diagnostics(peerKey) }
+                                val handshakeSeen = stats.latestHandshakeEpochMillis > 0L
+                                require(stats.isRunning && handshakeSeen) {
+                                    "لم تُسجل مصافحة WireGuard بعد. شغّل النفق على الجهازين أولاً."
+                                }
+                                if (fileServer != null) {
+                                    fileServer?.close()
+                                    fileServer = null
+                                    transferStatus = "تم إيقاف استقبال الملفات."
+                                } else {
+                                    val server = FileTransferServer(context, networkIp, remoteOverlayIp ?: error("عنوان الطرف الآخر غير متوفر."))
+                                    server.start(object : FileTransferServer.Listener {
+                                        override fun onStatus(message: String) {
+                                            scope.launch { transferStatus = message }
+                                        }
+                                        override fun onCompleted(file: File) {
+                                            scope.launch { transferStatus = "اكتمل الاستقبال والتحقق: " + file.absolutePath }
+                                        }
+                                        override fun onError(message: String) {
+                                            scope.launch { transferStatus = message }
+                                        }
+                                    })
+                                    fileServer = server
+                                    transferStatus = "الاستقبال جاهز. اترك التطبيق مفتوحاً."
+                                }
+                            } catch (error: Exception) {
+                                transferStatus = error.message ?: "تعذر تشغيل استقبال الملفات."
+                            }
+                        }
+                    },
+                    enabled = remotePublicKey != null && vpnController.isRunning(),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text(if (fileServer == null) "تشغيل استقبال الملفات" else "إيقاف استقبال الملفات") }
+                Button(
+                    onClick = {
+                        val uri = selectedFileUri
+                        val peerIp = remoteOverlayIp
+                        if (uri == null || peerIp == null) {
+                            transferStatus = "اختر ملفاً وتأكد من التحقق من الجهاز الآخر."
+                        } else {
+                            scope.launch {
+                                transferStatus = "جارٍ فحص مصافحة WireGuard وتجهيز الملف..."
+                                try {
+                                    val stats = withContext(Dispatchers.IO) { vpnController.diagnostics(remotePublicKey) }
+                                    val handshakeSeen = stats.latestHandshakeEpochMillis > 0L
+                                    require(stats.isRunning && handshakeSeen) {
+                                        "لم تُسجل مصافحة WireGuard بعد. شغّل النفق على الجهازين أولاً."
+                                    }
+                                    val result = withContext(Dispatchers.IO) {
+                                        FileTransferClient.send(context.contentResolver, uri, peerIp) { message ->
+                                            scope.launch { transferStatus = message }
+                                        }
+                                    }
+                                    transferStatus = result
+                                } catch (error: Exception) {
+                                    transferStatus = error.message ?: "فشل نقل الملف."
+                                }
+                            }
+                        }
+                    },
+                    enabled = selectedFileUri != null && remoteOverlayIp != null && vpnController.isRunning(),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
+                ) { Text("إرسال إلى الجهاز الآخر") }
+                Text(
+                    "النقل يستخدم TCP داخل عنوان WireGuard الخاص، ويستأنف من آخر بايت محفوظ عند إعادة المحاولة. تُفحص بصمة SHA-256 قبل اعتماد الملف. يجب تشغيل الاستقبال على الجهاز الآخر أولاً.",
+                    color = TornMuted,
+                    fontSize = 11.sp
+                )
             }
 
             Surface(
@@ -916,7 +997,7 @@ private fun TornHome() {
                 shape = RoundedCornerShape(15.dp)
             ) {
                 Text(
-                    text = "تم تجهيز هوية الجهاز وإدارة الشبكة وتجربة الاتصال المباشر، وأُضيف تشغيل WireGuard بعد موافقة Android. اختبار المرور الفعلي بين الأجهزة ما زال مطلوباً.",
+                    text = "TORN يجهز شبكة WireGuard خاصة ونقل ملفات مشفراً بين الأعضاء المقبولين. نجاح الاتصال الفعلي يعتمد على اكتمال المصافحة ومرور الحزم بين الجهازين.",
                     modifier = Modifier.padding(14.dp),
                     color = TornBlueDark,
                     fontSize = 13.sp
