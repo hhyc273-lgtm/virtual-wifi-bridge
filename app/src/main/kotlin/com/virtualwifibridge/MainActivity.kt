@@ -144,6 +144,11 @@ private fun TornHome() {
     var stunBusy by remember { mutableStateOf(false) }
     var stunStatus by remember { mutableStateOf("لم يتم فحص مسار UDP بعد.") }
     var signalingCode by remember { mutableStateOf("") }
+    var pairingCode by remember { mutableStateOf("") }
+    var pairingStatus by remember { mutableStateOf("أنشئ رمز استقبال على الجهاز الذي سيستقبل الملفات.") }
+    var incomingPairRequest by remember { mutableStateOf(false) }
+    var pairedReceiverSide by remember { mutableStateOf(false) }
+    var activePairSession by remember { mutableStateOf<SignalingSession?>(null) }
     var signalingStatus by remember { mutableStateOf("لا توجد جلسة اتصال نشطة.") }
     var signalingClient by remember { mutableStateOf<SignalingClient?>(null) }
     var udpProbe by remember { mutableStateOf<UdpPeerProbe?>(null) }
@@ -432,6 +437,86 @@ private fun TornHome() {
         }
         selectedFileUri = uri
         selectedFile = uri?.lastPathSegment ?: if (uri != null) "تم اختيار الملف" else null
+    }
+
+
+    fun connectPairedSession(session: SignalingSession, role: SignalRole, receiverSide: Boolean) {
+        signalingClient?.close()
+        incomingPairRequest = false
+        activePairSession = session
+        pairedReceiverSide = receiverSide
+        remoteUdpCandidate = null
+        localUdpCandidate = null
+        remotePeerEndpoint = null
+        localUdpPort = null
+        remotePublicKey = null
+        remoteOverlayIp = null
+        udpAttemptStarted = false
+        udpAttemptInProgress = false
+        val client = SignalingClient(session, role, object : SignalingClient.Listener {
+            override fun onConnected() {
+                if (receiverSide) {
+                    pairingStatus = "الرمز جاهز. بانتظار طلب اتصال من الجهاز المرسل."
+                } else {
+                    val sent = signalingClient?.send(
+                        "pair-request",
+                        org.json.JSONObject().put("deviceName", Build.MODEL ?: "جهاز Android")
+                    ) == true
+                    pairingStatus = if (sent) "أُرسل طلب الاتصال. انتظر موافقة الجهاز المستقبل."
+                        else "اتصلنا بالخادم، لكن تعذر إرسال طلب الاتصال. أعد المحاولة."
+                }
+            }
+
+            override fun onSignal(type: String, payload: org.json.JSONObject?) {
+                scope.launch {
+                    when (type) {
+                        "pair-request" -> {
+                            if (receiverSide) {
+                                incomingPairRequest = true
+                                val name = payload?.optString("deviceName").orEmpty().ifBlank { "جهاز آخر" }
+                                pairingStatus = "الجهاز $name يطلب الاتصال. وافق فقط إذا كنت تتوقع هذا الطلب."
+                            }
+                        }
+                        "pair-accept" -> {
+                            if (!receiverSide) {
+                                pairingStatus = "تمت الموافقة. جارٍ تجهيز الاتصال المباشر..."
+                                beginUdpDiscovery(session, signalingClient ?: return@launch)
+                            }
+                        }
+                        "pair-reject" -> {
+                            if (!receiverSide) pairingStatus = "رفض الجهاز المستقبل طلب الاتصال."
+                        }
+                        "ice" -> try {
+                            val candidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
+                            val changed = candidate != remoteUdpCandidate
+                            remoteUdpCandidate = candidate
+                            udpStatus = "وصل عنوان اتصال الطرف الآخر. جارٍ تجهيز الاتصال..."
+                            if (vpnController.isRunning() && udpProbe == null && !udpDiscoveryInProgress) {
+                                tunnelNeedsRefresh = true
+                                beginUdpDiscovery(session, signalingClient ?: return@launch)
+                            } else {
+                                if (changed && !udpAttemptInProgress) udpAttemptStarted = false
+                                signalingClient?.let { startUdpAttemptIfReady(it) }
+                            }
+                        } catch (error: Exception) {
+                            udpStatus = error.message ?: "وصل عنوان اتصال غير صالح."
+                        }
+                        "ready" -> handleRemoteReady(payload)
+                        "bye" -> pairingStatus = "أنهى الجهاز الآخر جلسة الاتصال."
+                        "reject" -> pairingStatus = "رفض الجهاز الآخر محاولة الاتصال."
+                    }
+                }
+            }
+
+            override fun onDisconnected(reason: String) {
+                pairingStatus = reason
+                if (reason.contains("ستتم إعادة المحاولة") && vpnController.isRunning()) {
+                    tunnelNeedsRefresh = true
+                }
+            }
+        })
+        signalingClient = client
+        client.connect()
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = TornCanvas) {
@@ -723,161 +808,98 @@ private fun TornHome() {
             }
 
             TornCard {
-                Text("ربط جهازين", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("اتصال آمن برمز مؤقت", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text(
-                    "أنشئ جلسة مؤقتة على الجهاز الأول، ثم شارك رمزها مع الجهاز الثاني عبر قناة خاصة. الجلسة صالحة لمدة 30 دقيقة.",
+                    "على الجهاز المستقبل اضغط إنشاء رمز. أدخل الرمز هنا من الجهاز المرسل. لن يبدأ الاتصال قبل موافقة المستقبل.",
                     color = TornMuted,
                     fontSize = 12.sp
                 )
-                OutlinedTextField(
-                    value = signalingCode,
-                    onValueChange = { signalingCode = it.take(100) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("رمز جلسة الجهاز الآخر") },
-                    placeholder = { Text("معرّف الجلسة.الرمز السري") },
-                    minLines = 2
-                )
-                Text(signalingStatus, color = TornInk, fontSize = 13.sp)
                 Button(
                     onClick = {
                         scope.launch {
-                            signalingStatus = "جارٍ إنشاء جلسة آمنة مؤقتة..."
+                            pairingStatus = "جارٍ إنشاء رمز استقبال صالح لعشر دقائق..."
                             try {
-                                val response = withContext(Dispatchers.IO) { networkApi.createSignalingSession() }
-                                val session = SignalingSession.fromJson(response)
-                                signalingCode = session.shareCode()
-                                signalingStatus = "تم إنشاء الجلسة. شارك الرمز مع الجهاز الثاني خلال 30 دقيقة."
+                                val invitation = withContext(Dispatchers.IO) { networkApi.createReceiverPairing() }
+                                pairingCode = invitation.code
+                                connectPairedSession(invitation.session, SignalRole.RESPONDER, true)
+                                pairingStatus = "تم إنشاء الرمز. شاركه مع الجهاز المرسل وانتظر طلبه."
                             } catch (error: Exception) {
-                                signalingStatus = error.message ?: "تعذر إنشاء جلسة الإشارة."
+                                pairingStatus = error.message ?: "تعذر إنشاء رمز الاستقبال."
                             }
                         }
                     },
+                    enabled = networkCredentials != null && networkIp.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
-                ) { Text("إنشاء جلسة وربط جهاز آخر") }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            try {
-                                val session = SignalingSession.fromShareCode(signalingCode)
-                                signalingClient?.close()
-                                val client = SignalingClient(session, SignalRole.INITIATOR, object : SignalingClient.Listener {
-                                    override fun onConnected() {
-                                        signalingStatus = "اتصل الجهاز بخادم الإشارة. جارٍ بدء فحص UDP..."
-                                        beginUdpDiscovery(session, signalingClient ?: return)
-                                    }
-                                    override fun onSignal(type: String, payload: org.json.JSONObject?) {
-                                        scope.launch {
-                                            when (type) {
-                                                "ice" -> try {
-                                                    val candidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
-                                                    val changed = candidate != remoteUdpCandidate
-                                                    remoteUdpCandidate = candidate
-                                                    udpStatus = "وصل عنوان UDP للطرف الآخر. جارٍ تجهيز الاتصال..."
-                                                    signalingStatus = "تم تبادل مرشحي الاتصال."
-                                                    if (vpnController.isRunning() && udpProbe == null && !udpDiscoveryInProgress) {
-                                                        tunnelNeedsRefresh = true
-                                                        beginUdpDiscovery(session, signalingClient ?: return@launch)
-                                                    } else {
-                                                        if (changed && !udpAttemptInProgress) udpAttemptStarted = false
-                                                        signalingClient?.let { startUdpAttemptIfReady(it) }
-                                                    }
-                                                } catch (error: Exception) {
-                                                    udpStatus = error.message ?: "وصل عنوان UDP غير صالح."
-                                                }
-                                                "ready" -> handleRemoteReady(payload)
-                                                "bye" -> signalingStatus = "أنهى الجهاز الآخر جلسة الاتصال."
-                                                "reject" -> signalingStatus = "رفض الجهاز الآخر محاولة الاتصال."
-                                                else -> signalingStatus = "وصلت رسالة تفاوض $type."
-                                            }
-                                        }
-                                    }
-                                    override fun onDisconnected(reason: String) {
-                                        if (reason.contains("ستتم إعادة المحاولة") && vpnController.isRunning()) {
-                                            tunnelNeedsRefresh = true
-                                        }
-                                        signalingStatus = reason
-                                    }
-                                })
-                                signalingClient = client
-                                client.connect()
-                                signalingStatus = "جارٍ الاتصال بدور الجهاز الأول..."
-                            } catch (error: Exception) {
-                                signalingStatus = error.message ?: "رمز الجلسة غير صالح."
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) { Text("اتصال كجهاز أول") }
-                    Button(
-                        onClick = {
-                            try {
-                                val session = SignalingSession.fromShareCode(signalingCode)
-                                signalingClient?.close()
-                                val client = SignalingClient(session, SignalRole.RESPONDER, object : SignalingClient.Listener {
-                                    override fun onConnected() {
-                                        signalingStatus = "اتصل الجهاز بخادم الإشارة. جارٍ بدء فحص UDP..."
-                                        beginUdpDiscovery(session, signalingClient ?: return)
-                                    }
-                                    override fun onSignal(type: String, payload: org.json.JSONObject?) {
-                                        scope.launch {
-                                            when (type) {
-                                                "ice" -> try {
-                                                    val candidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
-                                                    val changed = candidate != remoteUdpCandidate
-                                                    remoteUdpCandidate = candidate
-                                                    udpStatus = "وصل عنوان UDP للطرف الآخر. جارٍ تجهيز الاتصال..."
-                                                    signalingStatus = "تم تبادل مرشحي الاتصال."
-                                                    if (vpnController.isRunning() && udpProbe == null && !udpDiscoveryInProgress) {
-                                                        tunnelNeedsRefresh = true
-                                                        beginUdpDiscovery(session, signalingClient ?: return@launch)
-                                                    } else {
-                                                        if (changed && !udpAttemptInProgress) udpAttemptStarted = false
-                                                        signalingClient?.let { startUdpAttemptIfReady(it) }
-                                                    }
-                                                } catch (error: Exception) {
-                                                    udpStatus = error.message ?: "وصل عنوان UDP غير صالح."
-                                                }
-                                                "ready" -> handleRemoteReady(payload)
-                                                "bye" -> signalingStatus = "أنهى الجهاز الآخر جلسة الاتصال."
-                                                "reject" -> signalingStatus = "رفض الجهاز الآخر محاولة الاتصال."
-                                                else -> signalingStatus = "وصلت رسالة تفاوض $type."
-                                            }
-                                        }
-                                    }
-                                    override fun onDisconnected(reason: String) { signalingStatus = reason }
-                                })
-                                signalingClient = client
-                                client.connect()
-                                signalingStatus = "جارٍ الاتصال بدور الجهاز الثاني..."
-                            } catch (error: Exception) {
-                                signalingStatus = error.message ?: "رمز الجلسة غير صالح."
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) { Text("اتصال كجهاز ثانٍ") }
+                ) { Text("إنشاء رمز استقبال") }
+                if (pairedReceiverSide && pairingCode.isNotBlank()) {
+                    Text("رمز الاستقبال", color = TornMuted, fontSize = 12.sp)
+                    Text(pairingCode, color = TornBlueDark, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 5.sp)
+                    Text("صالح لعشر دقائق ولمرة واحدة فقط.", color = TornMuted, fontSize = 11.sp)
                 }
+                OutlinedTextField(
+                    value = pairingCode,
+                    onValueChange = { if (!pairedReceiverSide) pairingCode = it.filter(Char::isDigit).take(8) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    enabled = !pairedReceiverSide,
+                    label = { Text("رمز الجهاز المستقبل") },
+                    placeholder = { Text("أدخل الرمز المكوّن من 8 أرقام") }
+                )
                 Button(
                     onClick = {
-                        val key = devicePublicKey
-                        if (key == null || !networkIp.matches(Regex("^10\\.77\\.0\\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])$"))) {
-                            signalingStatus = "يجب أن يكون الجهاز مقبولاً في الشبكة الخاصة أولاً حتى يشارك هويته الافتراضية."
-                        } else {
-                            val credentials = networkCredentials
-                            val sent = credentials != null && signalingClient?.send("ready", org.json.JSONObject()
-                                .put("networkId", credentials.networkId)
-                                .put("publicKey", key).put("overlayIp", networkIp)) == true
-                            signalingStatus = if (sent) "أُرسلت هوية WireGuard وعنوان الشبكة للطرف الآخر." else "اتصل بالجلسة أولاً قبل إرسال الهوية."
+                        scope.launch {
+                            pairingStatus = "جارٍ التحقق من الرمز..."
+                            try {
+                                val session = withContext(Dispatchers.IO) {
+                                    networkApi.claimReceiverPairing(pairingCode)
+                                }
+                                connectPairedSession(session, SignalRole.INITIATOR, false)
+                                pairingStatus = "تم استخدام الرمز. جارٍ طلب موافقة الجهاز المستقبل..."
+                            } catch (error: Exception) {
+                                pairingStatus = error.message ?: "تعذر الاتصال بهذا الرمز."
+                            }
                         }
                     },
+                    enabled = !pairedReceiverSide && pairingCode.length == 8 && networkCredentials != null && networkIp.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = signalingClient != null,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
-                ) { Text("إرسال إشارة اختبار") }
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("طلب الاتصال بالجهاز الآخر") }
+                if (incomingPairRequest) {
+                    Surface(color = TornPaleBlue, shape = RoundedCornerShape(14.dp)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("طلب اتصال وارد", color = TornBlueDark, fontWeight = FontWeight.Bold)
+                            Text("لا توافق إلا إذا كنت تتوقع استقبال ملفات من هذا الجهاز.", color = TornMuted, fontSize = 12.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        val sent = signalingClient?.send("pair-accept") == true
+                                        incomingPairRequest = false
+                                        pairingStatus = if (sent) "وافقت على الاتصال. جارٍ تجهيز المسار المباشر..."
+                                            else "تعذر إرسال الموافقة؛ أعد إنشاء رمز استقبال."
+                                        if (sent) activePairSession?.let { session ->
+                                            signalingClient?.let { beginUdpDiscovery(session, it) }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(containerColor = TornBlueDark)
+                                ) { Text("موافقة") }
+                                Button(
+                                    onClick = {
+                                        signalingClient?.send("pair-reject")
+                                        incomingPairRequest = false
+                                        pairingStatus = "تم رفض طلب الاتصال."
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
+                                ) { Text("رفض") }
+                            }
+                        }
+                    }
+                }
+                Text(pairingStatus, color = TornInk, fontSize = 13.sp)
                 Text(
-                    "هذه الخطوة تختبر قناة تبادل الرسائل فقط؛ لا تنشئ نفق VPN ولا تنقل ملفات أو حزم IP. لا تشارك رمز الجلسة علناً.",
+                    "يتطلب الاتصال أن يكون الجهازان مقبولين ضمن الشبكة الخاصة نفسها. رمز الاستقبال لا يمنح وحده صلاحية الوصول إلى الملفات.",
                     color = TornMuted,
                     fontSize = 11.sp
                 )
