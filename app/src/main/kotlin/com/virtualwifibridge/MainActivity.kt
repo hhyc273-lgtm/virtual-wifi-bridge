@@ -151,6 +151,8 @@ private fun TornHome() {
     var remoteUdpCandidate by remember { mutableStateOf<UdpCandidate?>(null) }
     var udpStatus by remember { mutableStateOf("بانتظار اتصال الجهازين بقناة الإشارة.") }
     var udpAttemptStarted by remember { mutableStateOf(false) }
+    var udpAttemptInProgress by remember { mutableStateOf(false) }
+    var udpDiscoveryInProgress by remember { mutableStateOf(false) }
     var remotePeerEndpoint by remember { mutableStateOf<String?>(null) }
     var localUdpPort by remember { mutableStateOf<Int?>(null) }
     var remotePublicKey by remember { mutableStateOf<String?>(null) }
@@ -267,22 +269,30 @@ private fun TornHome() {
         val remote = remoteUdpCandidate ?: return
         if (udpAttemptStarted) return
         udpAttemptStarted = true
+        udpAttemptInProgress = true
         udpStatus = "تم تبادل العناوين. جارٍ اختبار اتصال UDP مباشر موثّق..."
         scope.launch {
             try {
                 val peer = withContext(Dispatchers.IO) { probe.connectTo(remote) }
+                udpAttemptInProgress = false
                 remotePeerEndpoint = peer
                 localUdpPort = probe.localPort
                 udpStatus = "نجح تبادل UDP الموثّق مع الطرف الآخر ($peer). احتفظنا بمنفذ الجهاز لاستخدامه عند بدء WireGuard."
                 signalingStatus = "قناة الإشارة وUDP تعملان بين الجهازين."
             } catch (error: Exception) {
                 udpStatus = error.message ?: "فشل اختبار UDP المباشر."
+                udpAttemptInProgress = false
                 udpAttemptStarted = false
+                val latestCandidate = remoteUdpCandidate
+                if (latestCandidate != null && latestCandidate != remote && udpProbe === probe) {
+                    startUdpAttemptIfReady(client)
+                }
             }
         }
     }
 
     fun beginUdpDiscovery(session: SignalingSession, client: SignalingClient) {
+        udpDiscoveryInProgress = true
         if (tunnelNeedsRefresh) tunnelRefreshAwaitingUdp = true
         udpProbe?.close()
         udpProbe = null
@@ -293,6 +303,7 @@ private fun TornHome() {
         remotePublicKey = null
         remoteOverlayIp = null
         udpAttemptStarted = false
+        udpAttemptInProgress = false
         udpStatus = "جارٍ اكتشاف عنوان UDP مع إبقاء المقبس نفسه مفتوحاً..."
         scope.launch {
             try {
@@ -302,6 +313,7 @@ private fun TornHome() {
                     catch (error: Exception) { probe.close(); throw error }
                 }
                 udpProbe = result.first
+                udpDiscoveryInProgress = false
                 localUdpCandidate = result.second
                 val sent = client.send("ice", org.json.JSONObject()
                     .put("candidate", result.second.toString()).put("protocol", "udp"))
@@ -318,6 +330,7 @@ private fun TornHome() {
                     else "اكتُشف عنوان UDP لكن تعذر إرساله عبر قناة الإشارة."
                 startUdpAttemptIfReady(client)
             } catch (error: Exception) {
+                udpDiscoveryInProgress = false
                 udpStatus = error.message ?: "تعذر اكتشاف عنوان UDP."
             }
         }
@@ -757,10 +770,18 @@ private fun TornHome() {
                                         scope.launch {
                                             when (type) {
                                                 "ice" -> try {
-                                                    remoteUdpCandidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
+                                                    val candidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
+                                                    val changed = candidate != remoteUdpCandidate
+                                                    remoteUdpCandidate = candidate
                                                     udpStatus = "وصل عنوان UDP للطرف الآخر. جارٍ تجهيز الاتصال..."
                                                     signalingStatus = "تم تبادل مرشحي الاتصال."
-                                                    signalingClient?.let { startUdpAttemptIfReady(it) }
+                                                    if (vpnController.isRunning() && udpProbe == null && !udpDiscoveryInProgress) {
+                                                        tunnelNeedsRefresh = true
+                                                        beginUdpDiscovery(session, signalingClient ?: return@launch)
+                                                    } else {
+                                                        if (changed && !udpAttemptInProgress) udpAttemptStarted = false
+                                                        signalingClient?.let { startUdpAttemptIfReady(it) }
+                                                    }
                                                 } catch (error: Exception) {
                                                     udpStatus = error.message ?: "وصل عنوان UDP غير صالح."
                                                 }
@@ -802,10 +823,18 @@ private fun TornHome() {
                                         scope.launch {
                                             when (type) {
                                                 "ice" -> try {
-                                                    remoteUdpCandidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
+                                                    val candidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
+                                                    val changed = candidate != remoteUdpCandidate
+                                                    remoteUdpCandidate = candidate
                                                     udpStatus = "وصل عنوان UDP للطرف الآخر. جارٍ تجهيز الاتصال..."
                                                     signalingStatus = "تم تبادل مرشحي الاتصال."
-                                                    signalingClient?.let { startUdpAttemptIfReady(it) }
+                                                    if (vpnController.isRunning() && udpProbe == null && !udpDiscoveryInProgress) {
+                                                        tunnelNeedsRefresh = true
+                                                        beginUdpDiscovery(session, signalingClient ?: return@launch)
+                                                    } else {
+                                                        if (changed && !udpAttemptInProgress) udpAttemptStarted = false
+                                                        signalingClient?.let { startUdpAttemptIfReady(it) }
+                                                    }
                                                 } catch (error: Exception) {
                                                     udpStatus = error.message ?: "وصل عنوان UDP غير صالح."
                                                 }
