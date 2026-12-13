@@ -1,0 +1,63 @@
+const BASE = process.env.TORN_WORKER_URL || "http://127.0.0.1:8787";
+
+async function call(path, options = {}) {
+  const response = await fetch(BASE + path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {})
+    }
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(`${options.method || "GET"} ${path} failed (${response.status}): ${JSON.stringify(data)}`);
+  }
+  return data;
+}
+
+const ownerPublicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+const memberPublicKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+
+const health = await call("/health");
+if (!health.ok || health.service !== "TORN") throw new Error("Health check did not identify TORN.");
+
+const network = await call("/api/networks", {
+  method: "POST",
+  body: JSON.stringify({ publicKey: ownerPublicKey, deviceName: "Smoke owner" })
+});
+if (!network.networkId || !network.ownerToken || !network.inviteCode) throw new Error("Network creation response is incomplete.");
+
+const join = await call("/api/networks/join", {
+  method: "POST",
+  body: JSON.stringify({ inviteCode: network.inviteCode, publicKey: memberPublicKey, deviceName: "Smoke member" })
+});
+if (join.status !== "pending" || !join.memberToken || !join.requestId) throw new Error("Join request was not created as pending.");
+
+const pendingStatus = await call(`/api/networks/${network.networkId}/status`, {
+  headers: { Authorization: `Bearer ${join.memberToken}` }
+});
+if (pendingStatus.status !== "pending") throw new Error("Member should be pending before owner approval.");
+
+const ownerHeaders = { Authorization: `Bearer ${network.ownerToken}` };
+const beforeApproval = await call(`/api/networks/${network.networkId}/members`, { headers: ownerHeaders });
+if (beforeApproval.pendingRequests?.length !== 1) throw new Error("Owner did not receive the pending request.");
+
+await call(`/api/networks/${network.networkId}/approve`, {
+  method: "POST",
+  headers: ownerHeaders,
+  body: JSON.stringify({ requestId: join.requestId })
+});
+
+const approvedStatus = await call(`/api/networks/${network.networkId}/status`, {
+  headers: { Authorization: `Bearer ${join.memberToken}` }
+});
+if (approvedStatus.status !== "approved" || approvedStatus.ipAddress !== "10.77.0.2") {
+  throw new Error("Approved member did not receive the expected administrative IP.");
+}
+
+const afterApproval = await call(`/api/networks/${network.networkId}/members`, { headers: ownerHeaders });
+if (afterApproval.members?.length !== 2 || afterApproval.pendingRequests?.length !== 0) {
+  throw new Error("Owner member list was not updated after approval.");
+}
+
+console.log("TORN Worker smoke test passed: create, invite, pending status, owner approval, IP allocation and member listing.");
