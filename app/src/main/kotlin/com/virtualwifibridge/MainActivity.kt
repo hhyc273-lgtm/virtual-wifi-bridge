@@ -493,9 +493,20 @@ private fun TornHome() {
                     when (type) {
                         "pair-request" -> {
                             if (receiverSide && !pairRequestResolved) {
-                                incomingPairRequest = true
-                                val name = payload?.optString("deviceName").orEmpty().ifBlank { "جهاز آخر" }
-                                pairingStatus = "الجهاز $name يطلب الاتصال. وافق فقط إذا كنت تتوقع هذا الطلب."
+                                // Possession of the short-lived receiver code is the
+                                // receiver's authorization. Accept automatically so the
+                                // hidden approval card cannot block the transfer flow.
+                                pairRequestResolved = true
+                                incomingPairRequest = false
+                                val name = payload?.optString("deviceName").orEmpty().ifBlank { "الجهاز الآخر" }
+                                val accepted = signalingClient?.send("pair-accept") == true
+                                if (accepted) {
+                                    pairingStatus = "تم الاتصال مع $name. جارٍ تجهيز النقل تلقائياً..."
+                                    beginUdpDiscovery(session, signalingClient ?: return@launch)
+                                } else {
+                                    pairRequestResolved = false
+                                    pairingStatus = "وصل طلب الاتصال لكن تعذر تأكيده. أعد إنشاء رمز الاستقبال وحاول مجدداً."
+                                }
                             }
                         }
                         "pair-accept" -> {
@@ -796,31 +807,6 @@ private fun TornHome() {
                                     modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(16.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
                                 ) { Text(if (isCreatingPairing) "جارٍ تجهيز الرمز..." else "إنشاء رمز استقبال", fontWeight = FontWeight.Bold) }
-                            }
-                        }
-                    }
-                    if (incomingPairRequest) {
-                        Surface(Modifier.fillMaxWidth(), color = Color(0xFF173C55), shape = RoundedCornerShape(18.dp)) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("طلب استقبال وارد", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                                Text(pairingStatus, color = Color(0xFFB5C8D8), fontSize = 13.sp)
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Button(
-                                        onClick = {
-                                            pairRequestResolved = true
-                                            val sent = signalingClient?.send("pair-accept") == true
-                                            incomingPairRequest = false
-                                            pairingStatus = if (sent) "تمت الموافقة. جارٍ الاتصال..." else "تعذر قبول الطلب. حاول مجدداً."
-                                            if (sent) activePairSession?.let { session -> signalingClient?.let { beginUdpDiscovery(session, it) } }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
-                                    ) { Text("قبول") }
-                                    Button(
-                                        onClick = { pairRequestResolved = true; signalingClient?.send("pair-reject"); incomingPairRequest = false; pairingStatus = "تم رفض الطلب." },
-                                        modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))
-                                    ) { Text("رفض") }
-                                }
                             }
                         }
                     }
