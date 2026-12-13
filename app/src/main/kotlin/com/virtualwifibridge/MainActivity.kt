@@ -637,20 +637,12 @@ private fun TornHome() {
                         Text("إرسال الملفات", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                     }
                     Text("اختر الملفات التي تريد إرسالها", color = Color(0xFFB5C8D8), fontSize = 14.sp)
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = { filePicker.launch(arrayOf("application/vnd.android.package-archive")) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15364E))) { Text("التطبيقات", color = Color.White) }
-                            Button(onClick = { filePicker.launch(arrayOf("image/*")) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15364E))) { Text("الصور", color = Color.White) }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = { filePicker.launch(arrayOf("video/*")) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15364E))) { Text("الفيديوهات", color = Color.White) }
-                            Button(onClick = { filePicker.launch(arrayOf("audio/*")) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15364E))) { Text("الأغاني", color = Color.White) }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = { filePicker.launch(arrayOf("application/pdf", "text/*", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15364E))) { Text("المستندات", color = Color.White) }
-                            Button(onClick = { filePicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15364E))) { Text("ملفات أخرى", color = Color.White) }
-                        }
-                    }
+                    Button(
+                        onClick = { filePicker.launch(arrayOf("*/*")) },
+                        modifier = Modifier.fillMaxWidth().height(58.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
+                    ) { Text("اختيار الملفات", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
                     Surface(Modifier.fillMaxWidth(), color = Color(0xFF102B40), shape = RoundedCornerShape(16.dp)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(if (selectedFileUris.isEmpty()) "لم تختر ملفات بعد" else "تم اختيار ${selectedFileUris.size} ملف", color = Color.White, fontWeight = FontWeight.SemiBold)
