@@ -463,7 +463,9 @@ private fun TornHome() {
         val client = SignalingClient(session, role, object : SignalingClient.Listener {
             override fun onConnected() {
                 if (receiverSide) {
-                    pairingStatus = "الرمز جاهز. بانتظار طلب اتصال من الجهاز المرسل."
+                    val readySent = signalingClient?.send("receiver-ready") == true
+                    pairingStatus = if (readySent) "الرمز جاهز. الاتصال بالخادم مستقر وبانتظار طلب المرسل."
+                        else "تم فتح القناة لكن تعذر تأكيد جاهزية الاستقبال. جارٍ إعادة الاتصال..."
                 } else {
                     // The receiver may still be opening its WebSocket after the
                     // sender claims the code. Retry until the receiver responds.
