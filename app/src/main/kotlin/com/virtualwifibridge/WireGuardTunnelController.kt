@@ -3,10 +3,18 @@ package com.virtualwifibridge
 import android.content.Context
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
+import com.wireguard.crypto.Key
+
+data class WireGuardDiagnostics(
+    val isRunning: Boolean,
+    val rxBytes: Long,
+    val txBytes: Long,
+    val latestHandshakeEpochMillis: Long
+)
 
 /**
- * Thin process-wide controller for the official WireGuard Android userspace backend.
- * All start/stop calls must be made off the main thread.
+ * Process-wide controller around the official WireGuard Android userspace backend.
+ * All backend calls must be made off the main thread.
  */
 class WireGuardTunnelController private constructor(context: Context) {
     private val backend = GoBackend(context.applicationContext)
@@ -27,9 +35,25 @@ class WireGuardTunnelController private constructor(context: Context) {
     @Synchronized
     fun isRunning(): Boolean = backend.getState(tunnel) == Tunnel.State.UP
 
+    /** Reads WireGuard's peer counters and handshake timestamp separately from interface state. */
+    @Synchronized
+    fun diagnostics(remotePublicKeyBase64: String?): WireGuardDiagnostics {
+        val running = backend.getState(tunnel) == Tunnel.State.UP
+        if (!running || remotePublicKeyBase64.isNullOrBlank()) {
+            return WireGuardDiagnostics(running, 0L, 0L, 0L)
+        }
+        val peerKey = Key.fromBase64(remotePublicKeyBase64)
+        val peerStats = backend.getStatistics(tunnel).peer(peerKey)
+        return WireGuardDiagnostics(
+            isRunning = true,
+            rxBytes = peerStats?.rxBytes() ?: 0L,
+            txBytes = peerStats?.txBytes() ?: 0L,
+            latestHandshakeEpochMillis = peerStats?.latestHandshakeEpochMillis() ?: 0L
+        )
+    }
+
     companion object {
         @Volatile private var instance: WireGuardTunnelController? = null
-
         fun get(context: Context): WireGuardTunnelController =
             instance ?: synchronized(this) {
                 instance ?: WireGuardTunnelController(context).also { instance = it }
