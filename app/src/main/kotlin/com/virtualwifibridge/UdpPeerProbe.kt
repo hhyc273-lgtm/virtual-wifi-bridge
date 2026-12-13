@@ -18,9 +18,9 @@ import javax.crypto.spec.SecretKeySpec
  */
 class UdpPeerProbe(
     private val sessionId: String,
-    sessionToken: String
+    sessionToken: String,
+    private val socket: DatagramSocket = DatagramSocket()
 ) : AutoCloseable {
-    private val socket = DatagramSocket()
     private val key = MessageDigest.getInstance("SHA-256")
         .digest(sessionToken.toByteArray(Charsets.UTF_8))
     @Volatile private var closed = false
