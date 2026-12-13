@@ -919,10 +919,9 @@ private fun TornHome() {
                             try {
                                 val peerKey = remotePublicKey ?: error("لم يتم التحقق من هوية الجهاز الآخر.")
                                 val stats = withContext(Dispatchers.IO) { vpnController.diagnostics(peerKey) }
-                                val fresh = stats.latestHandshakeEpochMillis > 0L &&
-                                    System.currentTimeMillis() - stats.latestHandshakeEpochMillis < 180_000L
-                                require(stats.isRunning && fresh) {
-                                    "لا توجد مصافحة WireGuard حديثة. شغّل النفق على الجهازين أولاً."
+                                val handshakeSeen = stats.latestHandshakeEpochMillis > 0L
+                                require(stats.isRunning && handshakeSeen) {
+                                    "لم تُسجل مصافحة WireGuard بعد. شغّل النفق على الجهازين أولاً."
                                 }
                                 if (fileServer != null) {
                                     fileServer?.close()
@@ -964,9 +963,8 @@ private fun TornHome() {
                                 transferStatus = "جارٍ فحص مصافحة WireGuard وتجهيز الملف..."
                                 try {
                                     val stats = withContext(Dispatchers.IO) { vpnController.diagnostics(remotePublicKey) }
-                                    val fresh = stats.latestHandshakeEpochMillis > 0L &&
-                                        System.currentTimeMillis() - stats.latestHandshakeEpochMillis < 180_000L
-                                    require(stats.isRunning && fresh) {
+                                    val handshakeSeen = stats.latestHandshakeEpochMillis > 0L
+                                    require(stats.isRunning && handshakeSeen) {
                                         "لا توجد مصافحة WireGuard حديثة. شغّل النفق على الجهازين أولاً."
                                     }
                                     val result = withContext(Dispatchers.IO) {
