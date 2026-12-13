@@ -211,7 +211,9 @@ export class TransferSession extends DurableObject<Env> {
       return new Response("not_found", { status: 404 });
     }
 
-    const token = url.searchParams.get("token") ?? "";
+    // Prefer the Authorization header so the bearer token is not exposed in URL logs.
+    // Query-token fallback is retained temporarily for older clients and CI smoke tests.
+    const token = bearer(request) || url.searchParams.get("token") || "";
     const role = url.searchParams.get("role") as PeerRole | null;
     if (!token || (role !== "sender" && role !== "receiver")) {
       return new Response("unauthorized", { status: 401 });
