@@ -36,10 +36,12 @@
 - [ ] توثيق حالات NAT التي تتطلب Relay.
 
 ## المرحلة 3 — نفق IP
-- [ ] دمج WireGuard userspace runtime فعلياً.
-- [ ] إضافة Android VpnService وطلب موافقة النظام.
-- [ ] تشغيل TUN بمسارات Overlay فقط.
-- [ ] تمرير IPv4 unicast بين جهازين.
+- [x] دمج WireGuard userspace runtime الرسمي عبر GoBackend.
+- [x] إضافة تدفق طلب موافقة Android VPN وتشغيل خدمة WireGuard المدمجة.
+- [x] إنشاء إعداد WireGuard split-tunnel بمسار /32 للطرف الآخر فقط.
+- [x] إعادة استخدام منفذ UDP المحلي الذي اختُبر قبل تشغيل WireGuard، مع إغلاق مقبس الفحص لتحرير المنفذ.
+- [x] اختبار تحليل إعداد WireGuard والتحقق من رفض العناوين غير المسموحة.
+- [ ] إثبات مصافحة WireGuard ومرور IPv4 unicast فعلياً بين هاتفين.
 - [ ] اختبار TCP وUDP وMTU وDNS وIPv6 ومنع تسرب الحركة.
 - [ ] خدمة foreground وإشعار دائم وإعادة اتصال.
 
