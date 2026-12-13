@@ -129,6 +129,7 @@ private fun TornHome() {
     var homeScreen by remember { mutableStateOf("home") }
     var senderCode by remember { mutableStateOf("") }
     var sendStarted by remember { mutableStateOf(false) }
+    var tunnelStartAttempted by remember { mutableStateOf(false) }
     var joinCode by remember { mutableStateOf("") }
     var selectedFile by remember { mutableStateOf<String?>(null) }
     var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
@@ -194,7 +195,8 @@ private fun TornHome() {
                 }
             }
         } else {
-            vpnStatus = "لم يتم منح إذن VPN؛ لم يبدأ النفق."
+            vpnStatus = "لم يتم منح الإذن اللازم للاتصال."
+            pairingStatus = "لم يتم منح الإذن. اضغط إعادة المحاولة للمتابعة."
         }
     }
 
@@ -435,6 +437,7 @@ private fun TornHome() {
         incomingPairRequest = false
         activePairSession = session
         pairedReceiverSide = receiverSide
+        tunnelStartAttempted = false
         networkIp = if (receiverSide) "10.77.0.1" else "10.77.0.2"
         remoteUdpCandidate = null
         localUdpCandidate = null
@@ -512,7 +515,8 @@ private fun TornHome() {
 
     LaunchedEffect(remotePublicKey, remotePeerEndpoint, remoteOverlayIp, localUdpPort, networkIp, vpnStatus) {
         if (remotePublicKey != null && remotePeerEndpoint != null && remoteOverlayIp != null &&
-            localUdpPort != null && networkIp.isNotBlank() && !vpnController.isRunning()) {
+            localUdpPort != null && networkIp.isNotBlank() && !vpnController.isRunning() && !tunnelStartAttempted) {
+            tunnelStartAttempted = true
             try {
                 val localKey = withContext(Dispatchers.IO) { identityStore.readPrivateKeyBase64ForTunnel() }
                 val config = WireGuardConfigFactory.build(
@@ -571,7 +575,6 @@ private fun TornHome() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(sendIntent) else context.startService(sendIntent)
                 transferStatus = "بدأ إرسال الملفات."
             } catch (_: Exception) {
-                sendStarted = false
                 transferStatus = "تعذر بدء الإرسال. حاول مرة أخرى."
                 pairingStatus = "تعذر بدء الإرسال."
             }
@@ -749,8 +752,8 @@ private fun TornHome() {
                                 androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color(0xFF8DEBFF), trackColor = Color(0xFF294A60))
                             }
                             Text(transferStatus, color = Color(0xFFB5C8D8), fontSize = 13.sp)
-                            if (pairingStatus.contains("تعذر") || pairingStatus.contains("فشل")) {
-                                Button(onClick = { homeScreen = if (pairedReceiverSide) "receive" else "send" }, modifier = Modifier.fillMaxWidth()) { Text("إعادة المحاولة") }
+                            if (pairingStatus.contains("تعذر") || pairingStatus.contains("فشل") || pairingStatus.contains("لم يتم منح")) {
+                                Button(onClick = { sendStarted = false; tunnelStartAttempted = false; homeScreen = if (pairedReceiverSide) "receive" else "progress" }, modifier = Modifier.fillMaxWidth()) { Text("إعادة المحاولة") }
                             }
                         }
                     }
