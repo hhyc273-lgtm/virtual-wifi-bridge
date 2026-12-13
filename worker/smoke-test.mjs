@@ -60,4 +60,32 @@ if (afterApproval.members?.length !== 2 || afterApproval.pendingRequests?.length
   throw new Error("Owner member list was not updated after approval.");
 }
 
-console.log("TORN Worker smoke test passed: create, invite, pending status, owner approval, IP allocation and member listing.");
+
+const joinedMember = afterApproval.members.find(member => member.deviceId !== "owner");
+if (!joinedMember) throw new Error("Approved device was not listed.");
+
+const rotated = await call(`/api/networks/${network.networkId}/rotate-invite`, {
+  method: "POST",
+  headers: ownerHeaders,
+  body: JSON.stringify({})
+});
+if (!rotated.inviteCode || rotated.inviteCode === network.inviteCode) throw new Error("Invite rotation did not issue a new code.");
+
+const oldInviteResponse = await fetch(BASE + "/api/networks/join", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ inviteCode: network.inviteCode, publicKey: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=", deviceName: "Old invite test" })
+});
+if (oldInviteResponse.status !== 403) throw new Error("The previous invite code should have been revoked.");
+
+await call(`/api/networks/${network.networkId}/remove`, {
+  method: "POST",
+  headers: ownerHeaders,
+  body: JSON.stringify({ deviceId: joinedMember.deviceId })
+});
+const removedResponse = await fetch(BASE + `/api/networks/${network.networkId}/status`, {
+  headers: { Authorization: `Bearer ${join.memberToken}` }
+});
+if (removedResponse.status !== 403) throw new Error("Removed member token should no longer authorize access.");
+
+console.log("TORN Worker smoke test passed: create, invite, join approval, IP allocation, invite rotation and device revocation.");
