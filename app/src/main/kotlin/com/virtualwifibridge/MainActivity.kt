@@ -928,7 +928,7 @@ private fun TornHome() {
                                     fileServer = null
                                     transferStatus = "تم إيقاف استقبال الملفات."
                                 } else {
-                                    val server = FileTransferServer(context, networkIp)
+                                    val server = FileTransferServer(context, networkIp, remoteOverlayIp ?: error("عنوان الطرف الآخر غير متوفر."))
                                     server.start(object : FileTransferServer.Listener {
                                         override fun onStatus(message: String) {
                                             scope.launch { transferStatus = message }
