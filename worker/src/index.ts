@@ -137,12 +137,20 @@ export default {
       return json({ networkId: match[1], memberToken, requestId: data.requestId, status: "pending" }, 201);
     }
 
-    const networkMatch = url.pathname.match(/^\/api\/networks\/([a-f0-9]{24})\/(members|approve|reject|status)$/);
+    const networkMatch = url.pathname.match(/^\/api\/networks\/([a-f0-9]{24})\/(members|approve|reject|status|rotate-invite|remove)$/);
     if (networkMatch) {
       const [, networkId, action] = networkMatch;
       const stub = env.SESSIONS.getByName(`network-${networkId}`);
       const headers = new Headers({ "Authorization": `Bearer ${bearer(request)}` });
-      const body = request.method === "POST" ? await request.text() : undefined;
+      let body = request.method === "POST" ? await request.text() : undefined;
+      if (action === "rotate-invite" && request.method === "POST") {
+        const inviteSecret = randomHex(16);
+        body = JSON.stringify({ inviteSecretHash: await sha256Hex(inviteSecret) });
+        headers.set("Content-Type", "application/json");
+        const rotated = await stub.fetch(new Request("https://network.internal/rotate-invite", { method: "POST", headers, body }));
+        if (!rotated.ok) return new Response(await rotated.text(), { status: rotated.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+        return json({ inviteCode: `${networkId}.${inviteSecret}` });
+      }
       if (body !== undefined) headers.set("Content-Type", "application/json");
       const result = await stub.fetch(new Request(`https://network.internal/${action}`, { method: request.method, headers, body }));
       return new Response(await result.text(), { status: result.status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
@@ -196,6 +204,8 @@ export class TransferSession extends DurableObject<Env> {
     if (url.pathname === "/approve" && request.method === "POST") return this.approveRequest(request);
     if (url.pathname === "/reject" && request.method === "POST") return this.rejectRequest(request);
     if (url.pathname === "/status" && request.method === "GET") return this.memberStatus(request);
+    if (url.pathname === "/rotate-invite" && request.method === "POST") return this.rotateInvite(request);
+    if (url.pathname === "/remove" && request.method === "POST") return this.removeMember(request);
 
     if (url.pathname !== "/ws" || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("not_found", { status: 404 });
@@ -311,6 +321,34 @@ export class TransferSession extends DurableObject<Env> {
     const req = record.requests.find(r => r.requestId === body?.requestId && r.status === "pending");
     if (!req) return json({ error: "request_not_found" }, 404);
     req.status = "rejected";
+    await this.ctx.storage.put("network", record);
+    return json({ ok: true });
+  }
+
+
+  private async rotateInvite(request: Request): Promise<Response> {
+    const record = await this.ctx.storage.get<NetworkRecord>("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    if (!await this.isNetworkOwner(request, record)) return json({ error: "owner_authorization_required" }, 403);
+    const body = await readJson(request);
+    if (!body || typeof body.inviteSecretHash !== "string" || !/^[a-f0-9]{64}$/.test(body.inviteSecretHash)) {
+      return json({ error: "invalid_invite_secret" }, 400);
+    }
+    record.inviteSecretHash = body.inviteSecretHash;
+    await this.ctx.storage.put("network", record);
+    return json({ ok: true });
+  }
+
+  private async removeMember(request: Request): Promise<Response> {
+    const record = await this.ctx.storage.get<NetworkRecord>("network");
+    if (!record) return json({ error: "network_not_found" }, 404);
+    if (!await this.isNetworkOwner(request, record)) return json({ error: "owner_authorization_required" }, 403);
+    const body = await readJson(request);
+    const deviceId = typeof body?.deviceId === "string" ? body.deviceId : "";
+    if (!deviceId || deviceId === "owner") return json({ error: "invalid_device_id" }, 400);
+    const index = record.members.findIndex(member => member.deviceId === deviceId);
+    if (index < 0) return json({ error: "device_not_found" }, 404);
+    record.members.splice(index, 1);
     await this.ctx.storage.put("network", record);
     return json({ ok: true });
   }
