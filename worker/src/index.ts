@@ -348,7 +348,8 @@ export class TransferSession extends DurableObject<Env> {
     if (!deviceId || deviceId === "owner") return json({ error: "invalid_device_id" }, 400);
     const index = record.members.findIndex(member => member.deviceId === deviceId);
     if (index < 0) return json({ error: "device_not_found" }, 404);
-    record.members.splice(index, 1);
+    const [removed] = record.members.splice(index, 1);
+    record.requests = record.requests.filter(joinRequest => joinRequest.tokenHash !== removed.tokenHash);
     await this.ctx.storage.put("network", record);
     return json({ ok: true });
   }
