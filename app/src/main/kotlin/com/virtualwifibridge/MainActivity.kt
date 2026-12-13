@@ -159,6 +159,7 @@ private fun TornHome() {
     var vpnDiagnostics by remember { mutableStateOf("لا توجد إحصاءات اتصال بعد.") }
     var pendingWireGuardConfig by remember { mutableStateOf<String?>(null) }
     var tunnelNeedsRefresh by remember { mutableStateOf(false) }
+    var tunnelRefreshAwaitingUdp by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val identityStore = remember(context) { DeviceIdentityStore(context) }
     val networkApi = remember { NetworkApi() }
@@ -200,8 +201,8 @@ private fun TornHome() {
         }
     }
 
-    LaunchedEffect(tunnelNeedsRefresh, remotePeerEndpoint, localUdpPort, remotePublicKey, remoteOverlayIp) {
-        if (tunnelNeedsRefresh && vpnController.isRunning() &&
+    LaunchedEffect(tunnelNeedsRefresh, tunnelRefreshAwaitingUdp, remotePeerEndpoint, localUdpPort, remotePublicKey, remoteOverlayIp) {
+        if (tunnelNeedsRefresh && tunnelRefreshAwaitingUdp && vpnController.isRunning() &&
             remotePeerEndpoint != null && localUdpPort != null &&
             remotePublicKey != null && remoteOverlayIp != null) {
             try {
@@ -225,10 +226,12 @@ private fun TornHome() {
                 withContext(Dispatchers.IO) { vpnController.start(config) }
                 vpnStatus = "تم تحديث نقطة اتصال WireGuard بعد عودة الشبكة. ننتظر المصافحة من جديد."
                 tunnelNeedsRefresh = false
+                tunnelRefreshAwaitingUdp = false
             } catch (error: Exception) {
                 vpnStatus = (error.message ?: "تعذر تحديث نفق WireGuard تلقائياً.") +
                     " أوقف النفق وأعد تشغيله يدوياً إذا استمرت المشكلة."
                 tunnelNeedsRefresh = false
+                tunnelRefreshAwaitingUdp = false
             }
         }
     }
@@ -280,6 +283,7 @@ private fun TornHome() {
     }
 
     fun beginUdpDiscovery(session: SignalingSession, client: SignalingClient) {
+        if (tunnelNeedsRefresh) tunnelRefreshAwaitingUdp = true
         udpProbe?.close()
         udpProbe = null
         localUdpCandidate = null
@@ -937,6 +941,7 @@ private fun TornHome() {
                             try {
                                 withContext(Dispatchers.IO) { vpnController.stop() }
                                 tunnelNeedsRefresh = false
+                                tunnelRefreshAwaitingUdp = false
                                 vpnStatus = "تم إيقاف نفق WireGuard."
                             } catch (error: Exception) {
                                 vpnStatus = error.message ?: "تعذر إيقاف نفق WireGuard."
