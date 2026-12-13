@@ -10,6 +10,9 @@ import java.net.URL
  * It never sends the device's private key; only the public WireGuard key is registered.
  */
 class NetworkApi {
+    fun createSignalingSession(): JSONObject =
+        request("POST", "/api/sessions", body = JSONObject())
+
     fun createNetwork(publicKey: String, deviceName: String): JSONObject =
         request("POST", "/api/networks", body = JSONObject()
             .put("publicKey", publicKey)
