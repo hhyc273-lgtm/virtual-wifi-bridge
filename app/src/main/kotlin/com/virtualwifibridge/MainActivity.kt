@@ -129,6 +129,7 @@ private fun TornHome() {
     var joinCode by remember { mutableStateOf("") }
     var selectedFile by remember { mutableStateOf<String?>(null) }
     var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedFileUris by remember { mutableStateOf(emptyList<Uri>()) }
     var transferStatus by remember { mutableStateOf("نقل الملفات يتطلب مصافحة WireGuard ناجحة.") }
     var transferProgressText by remember { mutableStateOf("لم يبدأ نقل ملف بعد.") }
     var fileReceiverActive by remember { mutableStateOf(false) }
@@ -423,9 +424,9 @@ private fun TornHome() {
     }
 
     val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        uris.forEach { uri ->
             try {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
@@ -435,8 +436,9 @@ private fun TornHome() {
                 // Some document providers do not offer persistable grants.
             }
         }
-        selectedFileUri = uri
-        selectedFile = uri?.lastPathSegment ?: if (uri != null) "تم اختيار الملف" else null
+        selectedFileUris = uris
+        selectedFileUri = uris.firstOrNull()
+        selectedFile = if (uris.isEmpty()) null else "تم اختيار ${uris.size} ملف"
     }
 
 
@@ -1025,7 +1027,7 @@ private fun TornHome() {
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
-                ) { Text("اختيار ملف للإرسال", fontWeight = FontWeight.Bold) }
+                ) { Text("اختيار ملفات للإرسال", fontWeight = FontWeight.Bold) }
                 Button(
                     onClick = {
                         scope.launch {
@@ -1084,8 +1086,8 @@ private fun TornHome() {
                                         "لم تُسجل مصافحة WireGuard بعد. شغّل النفق على الجهازين أولاً."
                                     }
                                     val sendIntent = Intent(context, FileTransferService::class.java).apply {
-                                        action = FileTransferService.ACTION_SEND_FILE
-                                        putExtra(FileTransferService.EXTRA_FILE_URI, uri.toString())
+                                        action = FileTransferService.ACTION_SEND_FILES
+                                        putStringArrayListExtra(FileTransferService.EXTRA_FILE_URIS, ArrayList(selectedFileUris.map { it.toString() }))
                                         putExtra(FileTransferService.EXTRA_PEER_IP, peerIp)
                                     }
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1101,7 +1103,7 @@ private fun TornHome() {
                             }
                         }
                     },
-                    enabled = selectedFileUri != null && remoteOverlayIp != null && vpnController.isRunning(),
+                    enabled = selectedFileUris.isNotEmpty() && remoteOverlayIp != null && vpnController.isRunning(),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = TornBlue, contentColor = TornInk)
