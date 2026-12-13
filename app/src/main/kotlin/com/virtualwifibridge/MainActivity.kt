@@ -318,7 +318,7 @@ private fun TornHome() {
         val status = withContext(Dispatchers.IO) { networkApi.getStatus(credentials) }
         networkIp = status.optString("ipAddress")
         networkStatus = when (status.optString("status")) {
-            "approved" -> "تم قبول هذا الجهاز وتخصيص عنوان IP. نفق البيانات قيد التطوير."
+            "approved" -> "تم قبول هذا الجهاز وتخصيص عنوان IP افتراضي. يلزم نجاح الاتصال المباشر لإثبات مرور البيانات."
             "rejected" -> "تم رفض طلب الانضمام من مالك الشبكة."
             else -> "طلب الانضمام قيد انتظار موافقة مالك الشبكة."
         }
@@ -650,7 +650,7 @@ private fun TornHome() {
                     }
                 }
                 Text(
-                    "إدارة الشبكة والدعوات متصلة بالخادم. تخصيص عنوان IP إداري فقط؛ تمرير البيانات عبر VPN لم يُفعّل بعد.",
+                    "إدارة الشبكة والدعوات متصلة بالخادم. عنوان IP مخصص إدارياً؛ أما مرور البيانات فيعتمد على نجاح اتصال WireGuard بين الجهازين.",
                     color = TornMuted,
                     fontSize = 11.sp
                 )
@@ -816,7 +816,7 @@ private fun TornHome() {
             TornCard {
                 Text("نفق WireGuard الحقيقي", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text(
-                    "هذه أول خطوة لتشغيل واجهة VPN باستخدام مكتبة WireGuard الرسمية. يجب أن يكون الجهازان مقبولين في الشبكة، وأن ينجح اختبار UDP على الطرفين قبل بدء النفق.",
+                    "يمكن تشغيل واجهة VPN باستخدام مكتبة WireGuard الرسمية. يجب أن يكون الجهازان مقبولين في الشبكة، وأن ينجح اختبار UDP على الطرفين قبل بدء النفق.",
                     color = TornMuted,
                     fontSize = 12.sp
                 )
@@ -827,7 +827,7 @@ private fun TornHome() {
                 Text(vpnStatus, color = TornBlueDark, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text(vpnDiagnostics, color = TornInk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    "حالة الواجهة UP لا تعني نجاح الاتصال. نعتبر المصافحة مثبتة فقط عند ظهور وقت مصافحة حديث، وتظل عدادات الحزم دليلاً إضافياً على حركة البيانات.",
+                    "حالة الواجهة UP لا تعني نجاح الاتصال. نعتبر المصافحة مثبتة عند ظهور وقت مصافحة مسجل، وتظل عدادات الإرسال والاستقبال دليلاً إضافياً على حركة البيانات.",
                     color = TornMuted,
                     fontSize = 11.sp
                 )
