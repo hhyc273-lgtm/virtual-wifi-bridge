@@ -21,6 +21,15 @@ const memberPublicKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 const health = await call("/health");
 if (!health.ok || health.service !== "TORN") throw new Error("Health check did not identify TORN.");
 
+const session = await call("/api/sessions", { method: "POST", body: JSON.stringify({}) });
+if (!/^[a-f0-9]{32}$/.test(session.sessionId || "")) throw new Error("Signaling session ID is invalid.");
+if (!/^[a-f0-9]{64}$/.test(session.token || "")) throw new Error("Signaling session token is invalid.");
+if (!session.websocketUrl?.startsWith("wss://") || session.expiresInSeconds !== 1800) {
+  throw new Error("Signaling session response is incomplete or has an unexpected lifetime.");
+}
+const missingUpgrade = await fetch(session.websocketUrl, { headers: { Authorization: `Bearer ${session.token}` } });
+if (missingUpgrade.status !== 426) throw new Error("Signaling endpoint should require a WebSocket upgrade.");
+
 const network = await call("/api/networks", {
   method: "POST",
   body: JSON.stringify({ publicKey: ownerPublicKey, deviceName: "Smoke owner" })
