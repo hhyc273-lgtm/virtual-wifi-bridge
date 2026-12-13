@@ -97,57 +97,16 @@ object StunClient {
         if (responsePacket.address != serverAddress || responsePacket.port != STUN_PORT) {
             error("استجابة STUN واردة من مصدر غير متوقع.")
         }
-        if (responsePacket.length < 20) error("استجابة STUN غير مكتملة.")
-
-        val data = responsePacket.data
-        val offset = responsePacket.offset
-        if (readU16(data, offset) != BINDING_SUCCESS ||
-            readU32(data, offset + 4) != MAGIC_COOKIE) error("استجابة STUN غير صالحة.")
-        for (i in transactionId.indices) {
-            if (data[offset + 8 + i] != transactionId[i]) {
-                error("معرّف معاملة STUN لا يطابق الطلب.")
-            }
+        return try {
+            StunMessageParser.parse(
+                responsePacket.data,
+                responsePacket.offset,
+                responsePacket.length,
+                transactionId
+            )
+        } catch (error: IllegalArgumentException) {
+            throw IllegalArgumentException("${error.message} ($host).", error)
         }
-
-        val messageLength = readU16(data, offset + 2)
-        if (messageLength % 4 != 0 || messageLength + 20 > responsePacket.length) {
-            error("طول رسالة STUN غير متطابق.")
-        }
-
-        var cursor = offset + 20
-        val end = cursor + messageLength
-        var mapped: UdpCandidate? = null
-        var legacyMapped: UdpCandidate? = null
-        while (cursor + 4 <= end) {
-            val type = readU16(data, cursor)
-            val length = readU16(data, cursor + 2)
-            val value = cursor + 4
-            if (value + length > end) error("خاصية STUN غير مكتملة.")
-            if ((type == XOR_MAPPED_ADDRESS || type == MAPPED_ADDRESS) &&
-                length >= 8 && (data[value + 1].toInt() and 0xff) == 0x01) {
-                val port = readU16(data, value + 2)
-                val addressBytes = ByteArray(4)
-                for (i in 0 until 4) {
-                    val raw = data[value + 4 + i].toInt() and 0xff
-                    addressBytes[i] = when (type) {
-                        XOR_MAPPED_ADDRESS -> (raw xor ((MAGIC_COOKIE ushr (24 - 8 * i)) and 0xff)).toByte()
-                        else -> raw.toByte()
-                    }
-                }
-                val decodedPort = if (type == XOR_MAPPED_ADDRESS) {
-                    port xor ((MAGIC_COOKIE ushr 16) and 0xffff)
-                } else port
-                if (decodedPort !in 1..65535) error("منفذ STUN المكتشف غير صالح.")
-                val candidate = UdpCandidate(
-                    InetAddress.getByAddress(addressBytes).hostAddress,
-                    decodedPort
-                )
-                if (type == XOR_MAPPED_ADDRESS) mapped = candidate
-                if (type == MAPPED_ADDRESS) legacyMapped = candidate
-            }
-            cursor = value + ((length + 3) / 4) * 4
-        }
-        return mapped ?: legacyMapped ?: error("لم يعثر خادم STUN على عنوان IPv4 صالح ($host).")
     }
 
     private fun writeU16(target: ByteArray, offset: Int, value: Int) {
