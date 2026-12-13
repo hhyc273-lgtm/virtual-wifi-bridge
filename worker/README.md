@@ -54,3 +54,11 @@ Response يتضمن `memberToken` و`requestId`. يبقى الجهاز pending �
 
 ## الاختبارات
 تحتوي `smoke-test.mjs` على اختبار محلي لمسار إنشاء الشبكة، طلب الانضمام، الموافقة، تخصيص IP الإداري، تدوير الدعوة، وإزالة الجهاز. يتم تشغيله ضمن GitHub Actions.
+
+
+## Approved peer roster
+
+- `GET /api/networks/{networkId}/peers` requires an approved member bearer token.
+- Returns only the network ID and each approved member's public WireGuard key and administrative overlay IP.
+- Does not expose device tokens, token hashes, pending requests, or owner secrets.
+- Pending, rejected, removed, and unauthenticated callers are denied.
