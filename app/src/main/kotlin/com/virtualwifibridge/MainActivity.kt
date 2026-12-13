@@ -134,6 +134,8 @@ private fun TornHome() {
     var homeScreen by remember { mutableStateOf("home") }
     var senderCode by remember { mutableStateOf("") }
     var sendStarted by remember { mutableStateOf(false) }
+    var isClaimingPairing by remember { mutableStateOf(false) }
+    var isCreatingPairing by remember { mutableStateOf(false) }
     var tunnelStartAttempted by remember { mutableStateOf(false) }
     var joinCode by remember { mutableStateOf("") }
     var selectedFile by remember { mutableStateOf<String?>(null) }
@@ -670,29 +672,39 @@ private fun TornHome() {
                     Surface(Modifier.fillMaxWidth(), color = Color(0xFF102B40), shape = RoundedCornerShape(20.dp)) {
                         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Text("أدخل الرمز الذي يظهر على الجهاز الآخر", color = Color(0xFFB5C8D8), fontSize = 14.sp)
-                    OutlinedTextField(
-                        value = senderCode, onValueChange = { senderCode = it.filter(Char::isDigit).take(8) },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true,
-                        label = { Text("رمز الجهاز المستقبل") }, placeholder = { Text("أدخل الرمز المكوّن من 8 أرقام") }
-                    )
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                pairingStatus = "جارٍ طلب الاتصال..."
-                                try {
-                                    val session = withContext(Dispatchers.IO) { networkApi.claimReceiverPairing(senderCode) }
-                                    connectPairedSession(session, SignalRole.INITIATOR, false)
-                                    pairingStatus = "تم إرسال طلب الاتصال. انتظر موافقة الطرف الآخر."
-                                    homeScreen = "progress"
-                                } catch (_: Exception) {
-                                    pairingStatus = "تعذر استخدام هذا الرمز. تحقق منه وحاول مجدداً."
-                                }
-                            }
-                        },
-                        enabled = selectedFileUris.isNotEmpty() && senderCode.length == 8 && devicePublicKey != null,
-                        modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
-                    ) { Text("متابعة وإرسال", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                            Text(
+                                if (selectedFileUris.isEmpty()) "لم يتم تحديد ملفات. ارجع واختر ملفاً أولاً."
+                                else "تم تجهيز ${selectedFileUris.size} ملف للإرسال.",
+                                color = if (selectedFileUris.isEmpty()) Color(0xFFFFC18A) else Color(0xFF8DEBFF),
+                                fontSize = 13.sp
+                            )
+                            OutlinedTextField(
+                                value = senderCode, onValueChange = { senderCode = it.filter(Char::isDigit).take(8) },
+                                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                                label = { Text("رمز الجهاز المستقبل") }, placeholder = { Text("أدخل الرمز المكوّن من 8 أرقام") }
+                            )
+                            Text(pairingStatus, color = Color(0xFFB5C8D8), fontSize = 13.sp)
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        isClaimingPairing = true
+                                        pairingStatus = "جارٍ التحقق من الرمز وطلب موافقة الجهاز الآخر..."
+                                        try {
+                                            val session = withContext(Dispatchers.IO) { networkApi.claimReceiverPairing(senderCode) }
+                                            connectPairedSession(session, SignalRole.INITIATOR, false)
+                                            pairingStatus = "تم إرسال طلب الاتصال. انتظر موافقة الجهاز الآخر."
+                                            homeScreen = "progress"
+                                        } catch (error: Exception) {
+                                            pairingStatus = error.message ?: "تعذر استخدام الرمز. أنشئ رمزاً جديداً على الجهاز المستقبل."
+                                        } finally {
+                                            isClaimingPairing = false
+                                        }
+                                    }
+                                },
+                                enabled = !isClaimingPairing && selectedFileUris.isNotEmpty() && senderCode.length == 8 && devicePublicKey != null,
+                                modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
+                            ) { Text(if (isClaimingPairing) "جارٍ الاتصال..." else "طلب الاتصال والإرسال", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
                         }
                     }
                 }
@@ -709,24 +721,53 @@ private fun TornHome() {
                                 Text(pairingCode, color = Color(0xFF8DEBFF), fontSize = 38.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 7.sp)
                                 Text("شارك الرمز مع الشخص الذي سيرسل الملفات", color = Color(0xFFB5C8D8), fontSize = 13.sp)
                                 Button(onClick = { clipboardManager?.setPrimaryClip(android.content.ClipData.newPlainText("TORN code", pairingCode)) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))) { Text("نسخ الرمز") }
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            isCreatingPairing = true
+                                            pairingStatus = "جارٍ إنشاء رمز استقبال جديد..."
+                                            try {
+                                                signalingClient?.close()
+                                                signalingClient = null
+                                                incomingPairRequest = false
+                                                val invitation = withContext(Dispatchers.IO) { networkApi.createReceiverPairing() }
+                                                pairingCode = invitation.code
+                                                connectPairedSession(invitation.session, SignalRole.RESPONDER, true)
+                                                pairingStatus = "تم إنشاء رمز جديد. بانتظار طلب الاتصال."
+                                            } catch (error: Exception) {
+                                                pairingStatus = error.message ?: "تعذر إنشاء رمز جديد. حاول مجدداً."
+                                            } finally {
+                                                isCreatingPairing = false
+                                            }
+                                        }
+                                    },
+                                    enabled = !isCreatingPairing && devicePublicKey != null,
+                                    modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965), contentColor = Color.White)
+                                ) { Text(if (isCreatingPairing) "جارٍ إنشاء الرمز..." else "إنشاء رمز جديد") }
                             } else {
                                 Text("أنشئ رمزاً مؤقتاً لاستقبال الملفات", color = Color.White, fontSize = 16.sp)
                                 Button(
                                     onClick = {
                                         scope.launch {
+                                            isCreatingPairing = true
                                             pairingStatus = "جارٍ تجهيز الاستقبال..."
                                             try {
                                                 val invitation = withContext(Dispatchers.IO) { networkApi.createReceiverPairing() }
                                                 pairingCode = invitation.code
                                                 connectPairedSession(invitation.session, SignalRole.RESPONDER, true)
                                                 pairingStatus = "رمزك جاهز. بانتظار طلب الاتصال."
-                                            } catch (_: Exception) { pairingStatus = "تعذر إنشاء رمز الاستقبال. حاول مجدداً." }
+                                            } catch (error: Exception) {
+                                                pairingStatus = error.message ?: "تعذر إنشاء رمز الاستقبال. حاول مجدداً."
+                                            } finally {
+                                                isCreatingPairing = false
+                                            }
                                         }
                                     },
-                                    enabled = devicePublicKey != null,
+                                    enabled = !isCreatingPairing && devicePublicKey != null,
                                     modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(16.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8DEBFF), contentColor = Color(0xFF071827))
-                                ) { Text("إنشاء رمز استقبال", fontWeight = FontWeight.Bold) }
+                                ) { Text(if (isCreatingPairing) "جارٍ تجهيز الرمز..." else "إنشاء رمز استقبال", fontWeight = FontWeight.Bold) }
                             }
                         }
                     }
