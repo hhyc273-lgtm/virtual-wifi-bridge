@@ -5,7 +5,7 @@ interface Env {
 }
 
 type PeerRole = "sender" | "receiver";
-type SignalType = "offer" | "answer" | "ice" | "ready" | "reject" | "bye";
+type SignalType = "offer" | "answer" | "ice" | "ready" | "reject" | "bye" | "pair-request" | "pair-accept" | "pair-reject";
 
 type NetworkMember = { deviceId: string; deviceName: string; publicKey: string; ipAddress: string; tokenHash: string; joinedAt: number };
 type JoinRequest = { requestId: string; deviceName: string; publicKey: string; tokenHash: string; requestedAt: number; status: "pending" | "approved" | "rejected"; ipAddress?: string };
@@ -32,7 +32,7 @@ async function readJson(request: Request): Promise<Record<string, unknown> | nul
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const MAX_SIGNAL_BYTES = 64 * 1024;
 const ALLOWED_SIGNAL_TYPES = new Set<SignalType>([
-  "offer", "answer", "ice", "ready", "reject", "bye"
+  "offer", "answer", "ice", "ready", "reject", "bye", "pair-request", "pair-accept", "pair-reject"
 ]);
 
 function json(data: unknown, status = 200): Response {
@@ -50,6 +50,13 @@ function json(data: unknown, status = 200): Response {
 function randomHex(byteLength: number): string {
   const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function randomPairingCode(): string {
+  const limit = Math.floor(0x100000000 / 100000000) * 100000000;
+  const value = new Uint32Array(1);
+  do { crypto.getRandomValues(value); } while (value[0] >= limit);
+  return String(value[0] % 100000000).padStart(8, "0");
 }
 
 async function sha256Hex(value: string): Promise<string> {
@@ -86,7 +93,7 @@ export default {
       const sessionId = randomHex(16);
       const receiverToken = randomHex(32);
       const expiresAt = Date.now() + 10 * 60 * 1000;
-      const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 100000000).padStart(8, "0");
+      const code = randomPairingCode();
       const codeHash = await sha256Hex(code);
       const sessionStub = env.SESSIONS.getByName(sessionId);
       const initialized = await sessionStub.fetch("https://session.internal/create", {
