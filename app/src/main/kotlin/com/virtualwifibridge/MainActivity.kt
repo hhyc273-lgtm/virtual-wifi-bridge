@@ -850,33 +850,13 @@ private fun TornHome() {
                 }
             }
 
-            TornCard {
-                Text("الانضمام إلى شبكة", color = TornBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                OutlinedTextField(
-                    value = joinCode,
-                    onValueChange = { joinCode = it.take(64) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("رمز الدعوة") },
-                    placeholder = { Text("سيُفعّل عند اكتمال نظام الشبكات") }
-                )
-                Button(
-                    onClick = { },
-                    enabled = false,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text("الانضمام — قيد التطوير")
-                }
-            }
-
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = TornPaleBlue,
                 shape = RoundedCornerShape(15.dp)
             ) {
                 Text(
-                    text = "تم تجهيز هوية هذا الجهاز. الاتصال بين الأجهزة ونفق الشبكة لم يُفعّلا بعد.",
+                    text = "تم تجهيز هوية الجهاز وإدارة الشبكة وتجربة الاتصال المباشر، وأُضيف تشغيل WireGuard بعد موافقة Android. اختبار المرور الفعلي بين الأجهزة ما زال مطلوباً.",
                     modifier = Modifier.padding(14.dp),
                     color = TornBlueDark,
                     fontSize = 13.sp
