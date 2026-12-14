@@ -3,11 +3,17 @@ package com.virtualwifibridge
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.net.InetSocketAddress
 import java.security.SecureRandom
 
 data class UdpCandidate(val host: String, val port: Int) {
     override fun toString(): String = "$host:$port"
+
+    fun isPrivateNetworkAddress(): Boolean = try {
+        InetAddress.getByName(host).isSiteLocalAddress
+    } catch (_: Exception) { false }
 
     companion object {
         fun parse(value: String): UdpCandidate {
@@ -52,6 +58,34 @@ object StunClient {
 
     fun discoverServerReflexiveCandidate(): String =
         DatagramSocket().use { discoverServerReflexiveCandidate(it).toString() }
+
+    /** Discover IPv4 addresses on active LAN interfaces using this socket's port. */
+    fun discoverLocalCandidates(socket: DatagramSocket): List<UdpCandidate> {
+        require(!socket.isClosed) { "مقبس UDP مغلق." }
+        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
+        val found = mutableListOf<Pair<Int, UdpCandidate>>()
+        while (interfaces.hasMoreElements()) {
+            val networkInterface = interfaces.nextElement()
+            try {
+                if (!networkInterface.isUp || networkInterface.isLoopback) continue
+                val priority = if (networkInterface.name.startsWith("wlan", true) ||
+                    networkInterface.name.startsWith("wifi", true)) 0 else 1
+                val addresses = networkInterface.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val address = addresses.nextElement()
+                    if (address !is Inet4Address || address.isAnyLocalAddress ||
+                        address.isLoopbackAddress || address.isLinkLocalAddress ||
+                        !address.isSiteLocalAddress) continue
+                    val host = address.hostAddress ?: continue
+                    if (host.startsWith("10.77.0.")) continue
+                    found += priority to UdpCandidate(host, socket.localPort)
+                }
+            } catch (_: Exception) {
+                // Ignore interfaces that disappear during a network transition.
+            }
+        }
+        return found.sortedBy { it.first }.map { it.second }.distinctBy { it.host }.take(4)
+    }
 
     fun discoverServerReflexiveCandidate(socket: DatagramSocket): UdpCandidate {
         require(!socket.isClosed) { "مقبس UDP مغلق." }
