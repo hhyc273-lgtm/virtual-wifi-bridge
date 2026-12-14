@@ -211,11 +211,29 @@ private fun TornHome() {
         }
     }
 
-    DisposableEffect(signalingClient) {
-        onDispose { signalingClient?.close() }
+    // Capture the exact client owned by this effect. Reading the mutable
+    // signalingClient state inside onDispose can close the newly assigned client
+    // when the key changes, immediately tearing down a fresh WebSocket.
+    val signalingClientForDisposal = signalingClient
+    DisposableEffect(signalingClientForDisposal) {
+        onDispose {
+            signalingClientForDisposal?.let {
+                DiagnosticLog.record("app", "signaling_effect_dispose", "capturedClient=true")
+                it.close()
+            }
+        }
     }
-    DisposableEffect(udpProbe) {
-        onDispose { udpProbe?.close() }
+    // Capture the exact UDP probe owned by this effect. Reading the mutable
+    // udpProbe state from onDispose can close a newer probe after recomposition,
+    // mirroring the WebSocket lifecycle bug fixed above.
+    val udpProbeForDisposal = udpProbe
+    DisposableEffect(udpProbeForDisposal) {
+        onDispose {
+            udpProbeForDisposal?.let {
+                DiagnosticLog.record("app", "udp_probe_effect_dispose", "probe=${System.identityHashCode(it)}")
+                it.close()
+            }
+        }
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -291,18 +309,21 @@ private fun TornHome() {
         val probe = udpProbe ?: return
         val remote = remoteUdpCandidate ?: return
         if (udpAttemptStarted) return
+        DiagnosticLog.record("udp", "udp_probe_connect_start", "probe=${System.identityHashCode(probe)} remote=$remote")
         udpAttemptStarted = true
         udpAttemptInProgress = true
         udpStatus = "تم تبادل العناوين. جارٍ اختبار اتصال UDP مباشر موثّق..."
         scope.launch {
             try {
                 val peer = withContext(Dispatchers.IO) { probe.connectTo(remote) }
+                DiagnosticLog.record("udp", "udp_probe_connect_success", "probe=${System.identityHashCode(probe)} peer=$peer")
                 udpAttemptInProgress = false
                 remotePeerEndpoint = peer
                 localUdpPort = probe.localPort
                 udpStatus = "نجح تبادل UDP الموثّق مع الطرف الآخر ($peer). احتفظنا بمنفذ الجهاز لاستخدامه عند بدء WireGuard."
                 signalingStatus = "قناة الإشارة وUDP تعملان بين الجهازين."
             } catch (error: Exception) {
+                DiagnosticLog.record("udp", "udp_probe_connect_failure", "probe=${System.identityHashCode(probe)} error=${error.javaClass.simpleName} message=${error.message}")
                 udpStatus = error.message ?: "فشل اختبار UDP المباشر."
                 udpAttemptInProgress = false
                 udpAttemptStarted = false
@@ -336,8 +357,10 @@ private fun TornHome() {
                     catch (error: Exception) { probe.close(); throw error }
                 }
                 udpProbe = result.first
+                DiagnosticLog.record("udp", "udp_probe_created", "probe=${System.identityHashCode(result.first)} localPort=${result.first.localPort}")
                 udpDiscoveryInProgress = false
                 localUdpCandidate = result.second
+                DiagnosticLog.record("udp", "udp_stun_candidate", "probe=${System.identityHashCode(result.first)} candidate=${result.second}")
                 val sent = client.send("ice", org.json.JSONObject()
                     .put("candidate", result.second.toString()).put("protocol", "udp"))
                 val localKey = devicePublicKey
@@ -854,21 +877,49 @@ private fun TornHome() {
                     onClick = { showDiagnostics = !showDiagnostics },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))
-                ) { Text(if (showDiagnostics) "إخفاء سجل التشخيص" else "عرض سجل التشخيص") }
+                ) { Text(if (showDiagnostics) "إخفاء التشخيصات" else "عرض التشخيصات") }
                 Button(
                     onClick = {
+                        val diagnosticSummary = buildString {
+                            appendLine("TORN — تشخيص الاتصال")
+                            appendLine("UDP: $udpStatus")
+                            appendLine("VPN / WireGuard: $vpnStatus")
+                            appendLine("المصافحة وحركة البيانات: $vpnDiagnostics")
+                            appendLine()
+                            append(DiagnosticLog.copyText())
+                        }
                         clipboardManager?.setPrimaryClip(
-                            android.content.ClipData.newPlainText("TORN diagnostics", DiagnosticLog.copyText())
+                            android.content.ClipData.newPlainText("TORN diagnostics", diagnosticSummary)
                         )
                         showDiagnostics = true
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))
-                ) { Text("نسخ السجل") }
+                ) { Text("نسخ التشخيصات") }
             }
             if (showDiagnostics) {
+                val handshakeText = vpnDiagnostics.substringBefore(" • استقبال:")
+                    .ifBlank { "لا توجد معلومات عن المصافحة بعد." }
+                val trafficText = vpnDiagnostics.substringAfter(" • استقبال:", "")
+                    .let { if (it.isBlank()) "لا توجد بيانات حركة بعد." else "استقبال: $it" }
+
                 Surface(Modifier.fillMaxWidth(), color = Color(0xFF102B40), shape = RoundedCornerShape(16.dp)) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("سجل تشخيص الاتصال — لا يحتوي على الرموز أو المفاتيح", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("تشخيص الاتصال", color = Color(0xFF8DEBFF), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+
+                        Text("1. اتصال UDP المباشر", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(udpStatus, color = Color(0xFFD7E7F2), fontSize = 12.sp)
+
+                        Text("2. حالة نفق VPN / WireGuard", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(vpnStatus, color = Color(0xFFD7E7F2), fontSize = 12.sp)
+
+                        Text("3. مصافحة WireGuard", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(handshakeText, color = Color(0xFFD7E7F2), fontSize = 12.sp)
+
+                        Text("4. حركة البيانات RX / TX", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(trafficText, color = Color(0xFFD7E7F2), fontSize = 12.sp)
+
+                        androidx.compose.material3.HorizontalDivider(color = Color(0xFF294A60))
+                        Text("سجل أحداث الاتصال", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Text(
                             DiagnosticLog.entries.takeLast(30).joinToString("\n").ifBlank { "لا توجد أحداث مسجلة بعد." },
                             color = Color(0xFFD7E7F2),
