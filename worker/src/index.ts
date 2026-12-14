@@ -234,6 +234,11 @@ export class TransferSession extends DurableObject<Env> {
     super(ctx, env);
   }
 
+  private async trace(event: string, role: PeerRole | "unknown" = "unknown", fields: Record<string, unknown> = {}): Promise<void> {
+    const sessionTag = (await sha256Hex(this.ctx.id.toString())).slice(0, 10);
+    console.log(JSON.stringify({ component: "torn-signaling", at: new Date().toISOString(), sessionTag, event, role, ...fields }));
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
@@ -347,10 +352,12 @@ export class TransferSession extends DurableObject<Env> {
       : stored?.tokenHash;
     if (!stored || stored.expiresAt <= Date.now() ||
         !expectedTokenHash || !safeEqual(await sha256Hex(token), expectedTokenHash)) {
+      await this.trace("ws_rejected", role, { reason: "session_invalid_or_expired" });
       return new Response("session_invalid_or_expired", { status: 401 });
     }
 
     if (this.ctx.getWebSockets(role).length > 0) {
+      await this.trace("ws_rejected", role, { reason: "role_already_connected", peerCount: this.ctx.getWebSockets(role).length });
       return new Response("role_already_connected", { status: 409 });
     }
 
@@ -365,6 +372,7 @@ export class TransferSession extends DurableObject<Env> {
     if (role === "receiver") {
       await this.ctx.storage.put("receiver:ready", false);
     }
+    await this.trace("ws_open", role, { readyState: server.readyState, rolePeerCount: this.ctx.getWebSockets(role).length });
 
     // ICE candidates may arrive before the other peer opens its WebSocket.
     // Replay the latest candidate from the opposite role on late connection.
@@ -550,9 +558,17 @@ export class TransferSession extends DurableObject<Env> {
     }
 
     if (!parsed.type || !ALLOWED_SIGNAL_TYPES.has(parsed.type as SignalType)) {
+      await this.trace("message_rejected", role, { reason: "unsupported_signal" });
       socket.close(1008, "unsupported_signal");
       return;
     }
+
+    await this.trace("message_received", role, {
+      type: parsed.type,
+      messageBytes: new TextEncoder().encode(raw).byteLength,
+      readyState: socket.readyState,
+      oppositePeerCount: this.ctx.getWebSockets(role === "sender" ? "receiver" : "sender").length
+    });
 
     const payload = parsed.payload ?? null;
     const envelope = JSON.stringify({
@@ -573,12 +589,15 @@ export class TransferSession extends DurableObject<Env> {
       await this.ctx.storage.put("receiver:ready", true);
       const pending = await this.ctx.storage.get<unknown>("pending:pair-request");
       const delivered = await this.ctx.storage.get<boolean>("pair-request:delivered");
+      await this.trace("receiver_ready", role, { hasPendingRequest: pending !== undefined, alreadyDelivered: delivered === true, readyState: socket.readyState });
       if (pending !== undefined && !delivered) {
         try {
           socket.send(JSON.stringify({ type: "pair-request", from: "sender", payload: pending }));
           await this.ctx.storage.put("pair-request:delivered", true);
+          await this.trace("pair_request_forward_attempt", role, { target: "receiver", readyState: socket.readyState, sendCall: "returned_without_throw" });
         } catch {
           await this.ctx.storage.put("pair-request:delivered", false);
+          await this.trace("pair_request_forward_error", role, { target: "receiver", readyState: socket.readyState });
         }
       }
       return;
@@ -588,41 +607,54 @@ export class TransferSession extends DurableObject<Env> {
     // are deduplicated, and reconnecting receivers can receive it again.
     if (parsed.type === "pair-request" && role === "sender") {
       const delivered = await this.ctx.storage.get<boolean>("pair-request:delivered");
-      if (delivered) return;
+      if (delivered) {
+        await this.trace("pair_request_ignored", role, { reason: "already_delivered" });
+        return;
+      }
       await this.ctx.storage.put("pending:pair-request", payload);
       const receiverReady = await this.ctx.storage.get<boolean>("receiver:ready");
+      const receivers = receiverReady ? this.ctx.getWebSockets("receiver") : [];
+      await this.trace("pair_request_queued", role, { receiverReady, receiverPeerCount: receivers.length });
       if (receiverReady) {
-        const receivers = this.ctx.getWebSockets("receiver");
         let sent = false;
         for (const peer of receivers) {
           try {
             peer.send(JSON.stringify({ type: "pair-request", from: "sender", payload }));
             sent = true;
+            await this.trace("pair_request_forward_attempt", role, { target: "receiver", readyState: peer.readyState, sendCall: "returned_without_throw" });
           } catch {
-            // Leave the request queued for a receiver reconnect.
+            await this.trace("pair_request_forward_error", role, { target: "receiver", readyState: peer.readyState });
           }
         }
         await this.ctx.storage.put("pair-request:delivered", sent);
+        await this.trace("pair_request_delivery_state", role, { sent });
       }
       return;
     }
 
     if ((parsed.type === "pair-accept" || parsed.type === "pair-reject") && role === "receiver") {
+      await this.trace("pair_request_resolved", role, { type: parsed.type });
       await this.ctx.storage.delete("pending:pair-request");
       await this.ctx.storage.delete("pair-request:delivered");
     }
 
-    for (const peer of this.ctx.getWebSockets(role === "sender" ? "receiver" : "sender")) {
+    const peers = this.ctx.getWebSockets(role === "sender" ? "receiver" : "sender");
+    let forwarded = 0;
+    let forwardErrors = 0;
+    for (const peer of peers) {
       try {
         peer.send(envelope);
+        forwarded += 1;
       } catch {
-        // A disconnected peer will be handled by the next connection attempt.
+        forwardErrors += 1;
       }
     }
+    await this.trace("message_forwarded", role, { type: parsed.type, peerCount: peers.length, forwarded, forwardErrors });
   }
 
   async webSocketClose(socket: WebSocket): Promise<void> {
     const role = (socket.deserializeAttachment() as { role?: PeerRole } | null)?.role;
+    await this.trace("ws_close", role === "sender" || role === "receiver" ? role : "unknown", { readyState: socket.readyState });
     if (role === "sender" || role === "receiver") {
       // Do not replay an endpoint that belonged to a closed socket after reconnect.
       await this.ctx.storage.delete(`ice:${role}`);
@@ -639,6 +671,8 @@ export class TransferSession extends DurableObject<Env> {
   }
 
   async webSocketError(socket: WebSocket): Promise<void> {
+    const role = (socket.deserializeAttachment() as { role?: PeerRole } | null)?.role;
+    await this.trace("ws_error", role === "sender" || role === "receiver" ? role : "unknown", { readyState: socket.readyState });
     try {
       socket.close(1011, "socket_error");
     } catch {
