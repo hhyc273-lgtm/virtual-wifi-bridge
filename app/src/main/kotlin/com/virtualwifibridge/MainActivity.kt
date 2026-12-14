@@ -357,8 +357,7 @@ private fun TornHome() {
         udpProbe?.close()
         udpProbe = null
         localUdpCandidate = null
-        remoteUdpCandidate = null
-        remoteUdpCandidates = emptyList()
+        // Preserve the peer's ICE candidates while refreshing our local socket.
         remotePeerEndpoint = null
         localUdpPort = null
         remotePublicKey = null
@@ -507,6 +506,7 @@ private fun TornHome() {
         tunnelStartAttempted = false
         networkIp = if (receiverSide) "10.77.0.1" else "10.77.0.2"
         remoteUdpCandidate = null
+        remoteUdpCandidates = emptyList()
         localUdpCandidate = null
         remotePeerEndpoint = null
         localUdpPort = null
