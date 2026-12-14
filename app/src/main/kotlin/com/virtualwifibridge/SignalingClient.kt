@@ -173,6 +173,7 @@ class SignalingClient(
     }
 
     fun close() {
+        DiagnosticLog.record(role.wireValue, "ws_client_close_called")
         if (!closed.compareAndSet(false, true)) return
         reconnectTask?.cancel(true)
         reconnectScheduler.shutdownNow()
