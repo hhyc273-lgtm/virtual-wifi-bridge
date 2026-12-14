@@ -133,6 +133,7 @@ private fun TornCard(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun TornHome() {
     var homeScreen by remember { mutableStateOf("home") }
+    var showDiagnostics by remember { mutableStateOf(false) }
     var senderCode by remember { mutableStateOf("") }
     var sendStarted by remember { mutableStateOf(false) }
     var isClaimingPairing by remember { mutableStateOf(false) }
@@ -844,6 +845,35 @@ private fun TornHome() {
                                 Button(onClick = { sendStarted = false; tunnelStartAttempted = false; homeScreen = if (pairedReceiverSide) "receive" else "progress" }, modifier = Modifier.fillMaxWidth()) { Text("إعادة المحاولة") }
                             }
                         }
+                    }
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { showDiagnostics = !showDiagnostics },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))
+                ) { Text(if (showDiagnostics) "إخفاء سجل التشخيص" else "عرض سجل التشخيص") }
+                Button(
+                    onClick = {
+                        clipboardManager?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("TORN diagnostics", DiagnosticLog.copyText())
+                        )
+                        showDiagnostics = true
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))
+                ) { Text("نسخ السجل") }
+            }
+            if (showDiagnostics) {
+                Surface(Modifier.fillMaxWidth(), color = Color(0xFF102B40), shape = RoundedCornerShape(16.dp)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("سجل تشخيص الاتصال — لا يحتوي على الرموز أو المفاتيح", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            DiagnosticLog.entries.takeLast(30).joinToString("\n").ifBlank { "لا توجد أحداث مسجلة بعد." },
+                            color = Color(0xFFD7E7F2),
+                            fontSize = 10.sp
+                        )
                     }
                 }
             }
