@@ -223,8 +223,17 @@ private fun TornHome() {
             }
         }
     }
-    DisposableEffect(udpProbe) {
-        onDispose { udpProbe?.close() }
+    // Capture the exact UDP probe owned by this effect. Reading the mutable
+    // udpProbe state from onDispose can close a newer probe after recomposition,
+    // mirroring the WebSocket lifecycle bug fixed above.
+    val udpProbeForDisposal = udpProbe
+    DisposableEffect(udpProbeForDisposal) {
+        onDispose {
+            udpProbeForDisposal?.let {
+                DiagnosticLog.record("app", "udp_probe_effect_dispose", "probe=${System.identityHashCode(it)}")
+                it.close()
+            }
+        }
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -300,18 +309,21 @@ private fun TornHome() {
         val probe = udpProbe ?: return
         val remote = remoteUdpCandidate ?: return
         if (udpAttemptStarted) return
+        DiagnosticLog.record("udp", "udp_probe_connect_start", "probe=${System.identityHashCode(probe)} remote=$remote")
         udpAttemptStarted = true
         udpAttemptInProgress = true
         udpStatus = "تم تبادل العناوين. جارٍ اختبار اتصال UDP مباشر موثّق..."
         scope.launch {
             try {
                 val peer = withContext(Dispatchers.IO) { probe.connectTo(remote) }
+                DiagnosticLog.record("udp", "udp_probe_connect_success", "probe=${System.identityHashCode(probe)} peer=$peer")
                 udpAttemptInProgress = false
                 remotePeerEndpoint = peer
                 localUdpPort = probe.localPort
                 udpStatus = "نجح تبادل UDP الموثّق مع الطرف الآخر ($peer). احتفظنا بمنفذ الجهاز لاستخدامه عند بدء WireGuard."
                 signalingStatus = "قناة الإشارة وUDP تعملان بين الجهازين."
             } catch (error: Exception) {
+                DiagnosticLog.record("udp", "udp_probe_connect_failure", "probe=${System.identityHashCode(probe)} error=${error.javaClass.simpleName} message=${error.message}")
                 udpStatus = error.message ?: "فشل اختبار UDP المباشر."
                 udpAttemptInProgress = false
                 udpAttemptStarted = false
@@ -345,8 +357,10 @@ private fun TornHome() {
                     catch (error: Exception) { probe.close(); throw error }
                 }
                 udpProbe = result.first
+                DiagnosticLog.record("udp", "udp_probe_created", "probe=${System.identityHashCode(result.first)} localPort=${result.first.localPort}")
                 udpDiscoveryInProgress = false
                 localUdpCandidate = result.second
+                DiagnosticLog.record("udp", "udp_stun_candidate", "probe=${System.identityHashCode(result.first)} candidate=${result.second}")
                 val sent = client.send("ice", org.json.JSONObject()
                     .put("candidate", result.second.toString()).put("protocol", "udp"))
                 val localKey = devicePublicKey
