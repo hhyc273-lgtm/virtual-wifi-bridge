@@ -40,6 +40,12 @@ class UdpPeerProbe(
         return StunClient.discoverServerReflexiveCandidate(socket)
     }
 
+    /** Local IPv4 host candidates sharing this probe UDP socket. */
+    fun discoverLocalCandidates(): List<UdpCandidate> {
+        checkOpen()
+        return StunClient.discoverLocalCandidates(socket)
+    }
+
     /**
      * Simultaneously sends authenticated probes and answers peer probes.
      * A successful result means authenticated UDP packets crossed both ways;
