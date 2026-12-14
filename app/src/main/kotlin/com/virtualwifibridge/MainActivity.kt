@@ -866,13 +866,21 @@ private fun TornHome() {
                 ) { Text(if (showDiagnostics) "إخفاء التشخيصات" else "عرض التشخيصات") }
                 Button(
                     onClick = {
+                        val diagnosticSummary = buildString {
+                            appendLine("TORN — تشخيص الاتصال")
+                            appendLine("UDP: $udpStatus")
+                            appendLine("VPN / WireGuard: $vpnStatus")
+                            appendLine("المصافحة وحركة البيانات: $vpnDiagnostics")
+                            appendLine()
+                            append(DiagnosticLog.copyText())
+                        }
                         clipboardManager?.setPrimaryClip(
-                            android.content.ClipData.newPlainText("TORN diagnostics", DiagnosticLog.copyText())
+                            android.content.ClipData.newPlainText("TORN diagnostics", diagnosticSummary)
                         )
                         showDiagnostics = true
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))
-                ) { Text("نسخ السجل") }
+                ) { Text("نسخ التشخيصات") }
             }
             if (showDiagnostics) {
                 val handshakeText = vpnDiagnostics.substringBefore(" • استقبال:")
