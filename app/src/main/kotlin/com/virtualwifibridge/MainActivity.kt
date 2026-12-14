@@ -211,8 +211,17 @@ private fun TornHome() {
         }
     }
 
-    DisposableEffect(signalingClient) {
-        onDispose { signalingClient?.close() }
+    // Capture the exact client owned by this effect. Reading the mutable
+    // signalingClient state inside onDispose can close the newly assigned client
+    // when the key changes, immediately tearing down a fresh WebSocket.
+    val signalingClientForDisposal = signalingClient
+    DisposableEffect(signalingClientForDisposal) {
+        onDispose {
+            signalingClientForDisposal?.let {
+                DiagnosticLog.record("app", "signaling_effect_dispose", "capturedClient=true")
+                it.close()
+            }
+        }
     }
     DisposableEffect(udpProbe) {
         onDispose { udpProbe?.close() }
