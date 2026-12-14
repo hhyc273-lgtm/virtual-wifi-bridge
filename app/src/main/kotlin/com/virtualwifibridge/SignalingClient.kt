@@ -94,6 +94,7 @@ class SignalingClient(
             .build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                DiagnosticLog.record(role.wireValue, "ws_open", "http=${response.code}")
                 if (closed.get()) {
                     webSocket.close(1000, "client_closed")
                     return
@@ -108,7 +109,9 @@ class SignalingClient(
                     val message = JSONObject(text)
                     val type = message.optString("type")
                     val from = message.optString("from")
+                    DiagnosticLog.record(role.wireValue, "ws_message_in", "type=$type from=$from")
                     if (type !in ALLOWED_TYPES || from == role.wireValue) {
+                        DiagnosticLog.record(role.wireValue, "ws_message_rejected", "type=$type from=$from")
                         listener.onDisconnected("وصلت رسالة إشارة غير متوقعة.")
                         return
                     }
@@ -119,6 +122,7 @@ class SignalingClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                DiagnosticLog.record(role.wireValue, "ws_closed", "code=$code reason=${reason.take(48)}")
                 if (closed.get() || socket !== webSocket) return
                 val detail = reason.ifBlank { "أُغلقت جلسة الإشارة." }
                 if (reason == "session_expired" || code == 1008) {
@@ -129,6 +133,7 @@ class SignalingClient(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                DiagnosticLog.record(role.wireValue, "ws_failure", "error=${t.javaClass.simpleName} http=${response?.code ?: 0}")
                 if (closed.get() || socket !== webSocket) return
                 scheduleReconnect(t.message ?: "انقطع اتصال الإشارة.")
             }
@@ -157,9 +162,14 @@ class SignalingClient(
     }
 
     fun send(type: String, payload: JSONObject? = null): Boolean {
-        if (closed.get() || type !in ALLOWED_TYPES) return false
+        if (closed.get() || type !in ALLOWED_TYPES) {
+            DiagnosticLog.record(role.wireValue, "ws_send_skipped", "type=$type closed=${closed.get()}")
+            return false
+        }
         val message = JSONObject().put("type", type).put("payload", payload ?: JSONObject())
-        return socket?.send(message.toString()) == true
+        val queued = socket?.send(message.toString()) == true
+        DiagnosticLog.record(role.wireValue, "ws_send", "type=$type queued=$queued")
+        return queued
     }
 
     fun close() {
