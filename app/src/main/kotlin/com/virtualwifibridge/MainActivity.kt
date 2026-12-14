@@ -443,6 +443,8 @@ private fun TornHome() {
 
 
     fun connectPairedSession(session: SignalingSession, role: SignalRole, receiverSide: Boolean) {
+        DiagnosticLog.clear()
+        DiagnosticLog.record(role.wireValue, "pair_session_connect_start", "receiverSide=$receiverSide")
         pairRequestJob?.cancel()
         pairRequestJob = null
         pairRequestResolved = false
@@ -462,6 +464,7 @@ private fun TornHome() {
         udpAttemptInProgress = false
         val client = SignalingClient(session, role, object : SignalingClient.Listener {
             override fun onConnected() {
+                DiagnosticLog.record(role.wireValue, "app_on_connected")
                 if (receiverSide) {
                     val readySent = signalingClient?.send("receiver-ready") == true
                     pairingStatus = if (readySent) "الرمز جاهز. الاتصال بالخادم مستقر وبانتظار طلب المرسل."
@@ -492,6 +495,7 @@ private fun TornHome() {
                 scope.launch {
                     when (type) {
                         "pair-request" -> {
+                            DiagnosticLog.record(role.wireValue, "pair_request_handler", "receiverSide=$receiverSide")
                             if (receiverSide && !pairRequestResolved) {
                                 // Possession of the short-lived receiver code is the
                                 // receiver's authorization. Accept automatically so the
@@ -500,6 +504,7 @@ private fun TornHome() {
                                 incomingPairRequest = false
                                 val name = payload?.optString("deviceName").orEmpty().ifBlank { "الجهاز الآخر" }
                                 val accepted = signalingClient?.send("pair-accept") == true
+                                DiagnosticLog.record(role.wireValue, "pair_accept_send_result", "queued=$accepted")
                                 if (accepted) {
                                     pairingStatus = "تم الاتصال مع $name. جارٍ تجهيز النقل تلقائياً..."
                                     beginUdpDiscovery(session, signalingClient ?: return@launch)
@@ -510,6 +515,7 @@ private fun TornHome() {
                             }
                         }
                         "pair-accept" -> {
+                            DiagnosticLog.record(role.wireValue, "pair_accept_handler", "receiverSide=$receiverSide")
                             if (!receiverSide) {
                                 pairRequestResolved = true
                                 pairRequestJob?.cancel()
