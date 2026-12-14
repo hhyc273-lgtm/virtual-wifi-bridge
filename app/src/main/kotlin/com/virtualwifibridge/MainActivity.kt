@@ -863,7 +863,7 @@ private fun TornHome() {
                     onClick = { showDiagnostics = !showDiagnostics },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4965))
-                ) { Text(if (showDiagnostics) "إخفاء سجل التشخيص" else "عرض سجل التشخيص") }
+                ) { Text(if (showDiagnostics) "إخفاء التشخيصات" else "عرض التشخيصات") }
                 Button(
                     onClick = {
                         clipboardManager?.setPrimaryClip(
@@ -875,9 +875,29 @@ private fun TornHome() {
                 ) { Text("نسخ السجل") }
             }
             if (showDiagnostics) {
+                val handshakeText = vpnDiagnostics.substringBefore(" • استقبال:")
+                    .ifBlank { "لا توجد معلومات عن المصافحة بعد." }
+                val trafficText = vpnDiagnostics.substringAfter(" • استقبال:", "")
+                    .let { if (it.isBlank()) "لا توجد بيانات حركة بعد." else "استقبال: $it" }
+
                 Surface(Modifier.fillMaxWidth(), color = Color(0xFF102B40), shape = RoundedCornerShape(16.dp)) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("سجل تشخيص الاتصال — لا يحتوي على الرموز أو المفاتيح", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("تشخيص الاتصال", color = Color(0xFF8DEBFF), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+
+                        Text("1. اتصال UDP المباشر", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(udpStatus, color = Color(0xFFD7E7F2), fontSize = 12.sp)
+
+                        Text("2. حالة نفق VPN / WireGuard", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(vpnStatus, color = Color(0xFFD7E7F2), fontSize = 12.sp)
+
+                        Text("3. مصافحة WireGuard", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(handshakeText, color = Color(0xFFD7E7F2), fontSize = 12.sp)
+
+                        Text("4. حركة البيانات RX / TX", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(trafficText, color = Color(0xFFD7E7F2), fontSize = 12.sp)
+
+                        androidx.compose.material3.HorizontalDivider(color = Color(0xFF294A60))
+                        Text("سجل أحداث الاتصال", color = Color(0xFF8DEBFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Text(
                             DiagnosticLog.entries.takeLast(30).joinToString("\n").ifBlank { "لا توجد أحداث مسجلة بعد." },
                             color = Color(0xFFD7E7F2),
