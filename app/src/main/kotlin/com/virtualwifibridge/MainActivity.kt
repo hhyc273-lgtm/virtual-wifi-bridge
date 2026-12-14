@@ -170,6 +170,7 @@ private fun TornHome() {
     var udpProbe by remember { mutableStateOf<UdpPeerProbe?>(null) }
     var localUdpCandidate by remember { mutableStateOf<UdpCandidate?>(null) }
     var remoteUdpCandidate by remember { mutableStateOf<UdpCandidate?>(null) }
+    var remoteUdpCandidates by remember { mutableStateOf(emptyList<UdpCandidate>()) }
     var udpStatus by remember { mutableStateOf("بانتظار اتصال الجهازين بقناة الإشارة.") }
     var udpAttemptStarted by remember { mutableStateOf(false) }
     var udpAttemptInProgress by remember { mutableStateOf(false) }
@@ -307,28 +308,43 @@ private fun TornHome() {
 
     fun startUdpAttemptIfReady(client: SignalingClient) {
         val probe = udpProbe ?: return
-        val remote = remoteUdpCandidate ?: return
-        if (udpAttemptStarted) return
-        DiagnosticLog.record("udp", "udp_probe_connect_start", "probe=${System.identityHashCode(probe)} remote=$remote")
+        val candidates = remoteUdpCandidates.ifEmpty { listOfNotNull(remoteUdpCandidate) }
+        if (candidates.isEmpty() || udpAttemptStarted) return
+        DiagnosticLog.record("udp", "udp_probe_connect_start", "probe=${System.identityHashCode(probe)} candidates=${candidates.joinToString(",")}")
         udpAttemptStarted = true
         udpAttemptInProgress = true
-        udpStatus = "تم تبادل العناوين. جارٍ اختبار اتصال UDP مباشر موثّق..."
+        udpStatus = "نجرب عناوين الشبكة المحلية أولاً، ثم العنوان الخارجي عند الحاجة..."
         scope.launch {
             try {
-                val peer = withContext(Dispatchers.IO) { probe.connectTo(remote) }
+                var connectedPeer: String? = null
+                val failures = mutableListOf<String>()
+                for (candidate in candidates) {
+                    try {
+                        val timeout = if (candidate.isPrivateNetworkAddress()) 4_000L else 12_000L
+                        DiagnosticLog.record("udp", "udp_candidate_attempt", "candidate=$candidate timeoutMs=$timeout")
+                        connectedPeer = withContext(Dispatchers.IO) { probe.connectTo(candidate, timeout) }
+                        DiagnosticLog.record("udp", "udp_candidate_success", "candidate=$candidate peer=$connectedPeer")
+                        break
+                    } catch (error: Exception) {
+                        failures += "$candidate: ${error.message ?: error.javaClass.simpleName}"
+                        DiagnosticLog.record("udp", "udp_candidate_failure", "candidate=$candidate error=${error.javaClass.simpleName}")
+                    }
+                }
+                val peer = connectedPeer ?: throw IllegalStateException(
+                    failures.joinToString(" | ").ifBlank { "لم ينجح أي عنوان UDP مرشح." }
+                )
                 DiagnosticLog.record("udp", "udp_probe_connect_success", "probe=${System.identityHashCode(probe)} peer=$peer")
                 udpAttemptInProgress = false
                 remotePeerEndpoint = peer
                 localUdpPort = probe.localPort
-                udpStatus = "نجح تبادل UDP الموثّق مع الطرف الآخر ($peer). احتفظنا بمنفذ الجهاز لاستخدامه عند بدء WireGuard."
+                udpStatus = "نجح الاتصال المباشر مع الطرف الآخر ($peer)."
                 signalingStatus = "قناة الإشارة وUDP تعملان بين الجهازين."
             } catch (error: Exception) {
                 DiagnosticLog.record("udp", "udp_probe_connect_failure", "probe=${System.identityHashCode(probe)} error=${error.javaClass.simpleName} message=${error.message}")
                 udpStatus = error.message ?: "فشل اختبار UDP المباشر."
                 udpAttemptInProgress = false
                 udpAttemptStarted = false
-                val latestCandidate = remoteUdpCandidate
-                if (latestCandidate != null && latestCandidate != remote && udpProbe === probe) {
+                if (remoteUdpCandidates != candidates && udpProbe === probe) {
                     startUdpAttemptIfReady(client)
                 }
             }
@@ -341,7 +357,7 @@ private fun TornHome() {
         udpProbe?.close()
         udpProbe = null
         localUdpCandidate = null
-        remoteUdpCandidate = null
+        // Preserve the peer's ICE candidates while refreshing our local socket.
         remotePeerEndpoint = null
         localUdpPort = null
         remotePublicKey = null
@@ -353,16 +369,27 @@ private fun TornHome() {
             try {
                 val result = withContext(Dispatchers.IO) {
                     val probe = UdpPeerProbe(session.sessionId, session.token)
-                    try { probe to probe.discoverCandidate() }
-                    catch (error: Exception) { probe.close(); throw error }
+                    try {
+                        Triple(probe, probe.discoverCandidate(), probe.discoverLocalCandidates())
+                    } catch (error: Exception) {
+                        probe.close()
+                        throw error
+                    }
                 }
                 udpProbe = result.first
                 DiagnosticLog.record("udp", "udp_probe_created", "probe=${System.identityHashCode(result.first)} localPort=${result.first.localPort}")
                 udpDiscoveryInProgress = false
                 localUdpCandidate = result.second
+                val candidatesToSend = (result.third + result.second).distinctBy { it.host }
+                DiagnosticLog.record("udp", "udp_local_candidates", "count=${result.third.size} candidates=${result.third.joinToString(",")}")
                 DiagnosticLog.record("udp", "udp_stun_candidate", "probe=${System.identityHashCode(result.first)} candidate=${result.second}")
+                val candidateArray = org.json.JSONArray().apply {
+                    candidatesToSend.forEach { put(it.toString()) }
+                }
                 val sent = client.send("ice", org.json.JSONObject()
-                    .put("candidate", result.second.toString()).put("protocol", "udp"))
+                    .put("candidate", result.second.toString())
+                    .put("candidates", candidateArray)
+                    .put("protocol", "udp"))
                 val localKey = devicePublicKey
                 val activeSessionId = activePairSession?.sessionId ?: session.sessionId
                 if (localKey != null && networkIp.matches(Regex("^10\\.77\\.0\\.[12]$"))) {
@@ -479,6 +506,7 @@ private fun TornHome() {
         tunnelStartAttempted = false
         networkIp = if (receiverSide) "10.77.0.1" else "10.77.0.2"
         remoteUdpCandidate = null
+        remoteUdpCandidates = emptyList()
         localUdpCandidate = null
         remotePeerEndpoint = null
         localUdpPort = null
@@ -557,10 +585,20 @@ private fun TornHome() {
                             }
                         }
                         "ice" -> try {
-                            val candidate = UdpCandidate.parse(payload?.getString("candidate") ?: "")
-                            val changed = candidate != remoteUdpCandidate
-                            remoteUdpCandidate = candidate
-                            udpStatus = "وصل عنوان اتصال الطرف الآخر. جارٍ تجهيز الاتصال..."
+                            val receivedArray = payload?.optJSONArray("candidates")
+                            val candidates = if (receivedArray != null) {
+                                (0 until receivedArray.length()).mapNotNull { index ->
+                                    try { UdpCandidate.parse(receivedArray.getString(index)) }
+                                    catch (_: Exception) { null }
+                                }
+                            } else {
+                                listOf(UdpCandidate.parse(payload?.getString("candidate") ?: ""))
+                            }
+                            require(candidates.isNotEmpty()) { "لم يصل أي عنوان اتصال صالح." }
+                            val changed = candidates != remoteUdpCandidates
+                            remoteUdpCandidates = candidates
+                            remoteUdpCandidate = candidates.first()
+                            udpStatus = "وصلت ${candidates.size} عناوين اتصال للطرف الآخر. سنجرب العنوان المحلي أولاً..."
                             if (vpnController.isRunning() && udpProbe == null && !udpDiscoveryInProgress) {
                                 tunnelNeedsRefresh = true
                                 beginUdpDiscovery(session, signalingClient ?: return@launch)
