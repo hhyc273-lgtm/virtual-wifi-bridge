@@ -156,7 +156,7 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
       if(intervals<=0)continue;
       const percent=({1:0.10,2:0.12,3:0.15} as Record<number,number>)[hospital.level];
       const patients=Object.values(next.units).filter(u=>u.provinceId===province.id&&u.ownerId===province.ownerId&&u.hp<u.maxHp);
-      for(let tick=0;tick<intervals;tick++)for(const unit of patients)unit.hp=Math.min(unit.maxHp,unit.hp+unit.maxHp*percent);
+      for(let tick=0;tick<intervals;tick++)for(const unit of patients){for(const component of unit.components)component.hp=Math.min(component.maxHp,component.hp+component.maxHp*percent);unit.hp=unit.components.reduce((sum,component)=>sum+component.hp,0);}
       hospital.lastHealAt+=intervals*30000;
     }
   }
