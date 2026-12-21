@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { createMatch, buildForPlayer, upgradeForPlayer, recruitUnit, moveUnit, processGameTick, publicMatch, type MatchState, type UnitType } from "./game/match";
+import { createMatch, buildForPlayer, upgradeForPlayer, recruitUnit, moveUnit, processGameTick, publicMatch, mergeUnits, splitUnit, type MatchState, type UnitType } from "./game/match";
 import type { BuildingType } from "./game/economy";
 
 interface RoomEnv {}
@@ -67,7 +67,7 @@ export class Room extends DurableObject<RoomEnv> {
 
   async webSocketMessage(socket:WebSocket,message:string|ArrayBuffer):Promise<void>{
     if(typeof message!=="string")return;
-    let data:{type?:string;provinceId?:string;buildingId?:string;buildingType?:BuildingType;unitType?:UnitType;unitId?:string;targetProvinceId?:string;level?:number};
+    let data:{type?:string;provinceId?:string;buildingId?:string;buildingType?:BuildingType;unitType?:UnitType;unitId?:string;targetProvinceId?:string;level?:number;unitIds?:string[]};
     try{data=JSON.parse(message);}catch{return;}
     if(data.type==="ping"){socket.send(JSON.stringify({type:"pong",at:Date.now()}));return;}
     const playerId=this.ctx.getTags(socket)[0];
@@ -139,7 +139,7 @@ export class Room extends DurableObject<RoomEnv> {
       INVALID_TIME:"توقيت العملية غير صالح.",NEED_BARRACKS:"تحتاج إلى ثكنة لتجنيد الجنود.",NEED_AIRFIELD:"تحتاج إلى مطار حربي.",
       HELICOPTER_REQUIRES_AIRFIELD_LEVEL_3:"المروحية تتطلب مطاراً حربياً بالمستوى الثالث.",INVALID_UNIT_LEVEL:"مستوى الوحدة غير صالح.",
       UNIT_LEVEL_MATCHES_FACILITY:"مستوى الوحدة يطابق مستوى المبنى.",UNIT_NOT_FOUND:"الوحدة غير موجودة.",NOT_UNIT_OWNER:"هذه الوحدة ليست لك.",
-      UNIT_IN_BATTLE:"لا يمكن تحريك وحدة أثناء المعركة.",PROVINCES_NOT_CONNECTED:"لا يوجد اتصال بري مباشر بين المحافظات.",
+      SELECT_AT_LEAST_TWO_UNITS:"اختر وحدتين على الأقل للدمج.",UNITS_MUST_MATCH_TYPE_AND_PROVINCE:"يمكن دمج وحدات النوع نفسه الموجودة في المحافظة نفسها فقط.",BATTALION_TOO_SMALL_TO_SPLIT:"يجب أن تضم الكتيبة وحدتين على الأقل لتقسيمها.",\n      UNIT_IN_BATTLE:"لا يمكن تحريك وحدة أثناء المعركة.",PROVINCES_NOT_CONNECTED:"لا يوجد اتصال بري مباشر بين المحافظات.",
       AIRCRAFT_REQUIRES_DESTINATION_AIRFIELD:"تحتاج الطائرات إلى مطار حربي في المحافظة المستهدفة.",PROVINCE_ALREADY_IN_ENEMY_BATTLE:"المحافظة تخوض معركة بالفعل."
     };
     return messages[error]??"تعذر تنفيذ الأمر.";
