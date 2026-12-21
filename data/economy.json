@@ -1,0 +1,83 @@
+{
+  "starting_resources": {
+    "gold": 1500
+  },
+  "buildings": {
+    "gold_mine": {
+      "levels": [
+        { "level": 1, "build_cost_gold": 1500, "production_amount": 150, "production_interval_seconds": 5 },
+        { "level": 2, "build_cost_gold": null, "production_amount": 150, "production_interval_seconds": 3 },
+        { "level": 3, "build_cost_gold": null, "production_amount": 170, "production_interval_seconds": 1 }
+      ]
+    },
+    "main_arms_factory": {
+      "build_cost_gold": 3000,
+      "max_level": 1,
+      "unresolved": ["production_slots_and_available_units"]
+    },
+    "oil_field": {
+      "levels": [
+        { "level": 1, "build_cost_gold": 5000, "production_amount": 300, "production_interval_seconds": 5 },
+        { "level": 2, "upgrade_cost_gold": 3000, "production_amount": 3000, "production_interval_seconds": 4, "needs_confirmation": true },
+        { "level": 3, "upgrade_cost_gold": 4000, "production_amount": 400, "production_interval_seconds": 2 }
+      ]
+    },
+    "iron_factory": {
+      "levels": [
+        { "level": 1, "build_cost_gold": 2000, "production_amount": 180, "production_interval_seconds": 5 },
+        { "level": 2, "upgrade_cost_gold": 1500, "production_amount": 200, "production_interval_seconds": 3 },
+        { "level": 3, "upgrade_cost_gold": 3000, "production_amount": 250, "production_interval_seconds": 2 }
+      ]
+    },
+    "soldier_camp": {
+      "levels": [
+        { "level": 1, "build_cost_gold": 2000, "unlocked_unit": { "type": "soldier", "level": 1, "cost_gold": 1000, "health": 15, "damage": 3 } },
+        { "level": 2, "upgrade_cost_gold": 2000, "unlocked_unit": { "type": "soldier", "level": 2, "cost_gold": 1500, "health": 25, "damage": 8 } },
+        { "level": 3, "upgrade_cost_gold": 3000, "unlocked_unit": { "type": "soldier", "level": 3, "cost_gold": 2500, "health": 35, "damage": 15 } }
+      ],
+      "upgrades_affect_existing_units": false
+    },
+    "war_airport": {
+      "levels": [
+        { "level": 1, "build_cost_gold": 5000 },
+        { "level": 2, "upgrade_cost_gold": 3000 },
+        { "level": 3, "upgrade_cost_gold": 6000 }
+      ],
+      "fighters": [
+        { "level": 1, "cost_gold": 3000, "health": 50, "damage": 30 },
+        { "level": 2, "cost_gold": 4000, "health": 65, "damage": 36 },
+        { "level": 3, "cost_gold": 5000, "health": 75, "damage": 45 }
+      ],
+      "helicopters": [
+        { "level": 1, "cost_gold": 4500, "health": 100, "damage": 30 },
+        { "level": 2, "cost_gold": 5000, "health": 120, "damage": 45 }
+      ],
+      "helicopters_unlock_at_airport_level": 3,
+      "upgrades_affect_existing_units": false
+    },
+    "hospital": {
+      "max_per_province": 1,
+      "levels": [
+        { "level": 1, "build_cost_gold": 2500, "heal_percent_of_max_health": 10, "interval_seconds": 30 },
+        { "level": 2, "upgrade_cost_gold": 3500, "heal_percent_of_max_health": 12, "interval_seconds": 30 },
+        { "level": 3, "upgrade_cost_gold": 5000, "heal_percent_of_max_health": 15, "interval_seconds": 30 }
+      ],
+      "heals_friendly_military_units_in_same_province": true,
+      "works_during_battle": true,
+      "distributes_healing_equally": true,
+      "healing_cannot_exceed_max_health": true
+    }
+  },
+  "province_building_slots": 8,
+  "unit_rules": {
+    "ammunition_unlimited": true,
+    "oil_upkeep": false,
+    "merged_group_health": "sum_of_member_current_health",
+    "merged_group_damage": "sum_of_member_damage",
+    "merge_categories": {
+      "ground_with_ground": true,
+      "air_with_air": true,
+      "ground_with_air": false
+    }
+  }
+}
