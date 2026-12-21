@@ -16,7 +16,7 @@
 - `src/game/map.ts`: 32 محافظة وروابط الجوار.
 - `src/game/match.ts`: توزيع الملكية، التجنيد، الحركة، المعارك، المستشفى، ودمج/فصل الكتائب.
 - `src/embedded-assets.ts`: ملفات الواجهة المضمّنة التي يولّدها سكربت البناء.
-- `wrangler.toml`: ربط Durable Object والملفات الثابتة.
+- `wrangler.toml`: إعدادات Durable Object وبيئة Worker.
 
 ## تدفق المباراة
 1. اللاعب الأول ينشئ غرفة من ست خانات.
@@ -61,4 +61,4 @@ npm run typecheck
 npm test
 ```
 
-إعدادات Wrangler موجودة في `wrangler.toml`. يجب نشر آخر مصدر على Cloudflare واختبار رابط Worker بعد كل تحديث؛ تم نشر حزمة Alpha الحالية على Worker `generals-arabia` بتاريخ 2026-12-21. عند تعديل ملفات المصدر، يبني GitHub Actions الحزمة في `dist/worker.js` و`dist/worker.base64`؛ ويجب نشر الحزمة الناتجة إلى Cloudflare ثم اختبارها من متصفح حقيقي.
+إعدادات Wrangler موجودة في `wrangler.toml`. تم نشر حزمة Alpha الحالية على Worker `generals-arabia` بتاريخ 2026-12-21. عند تعديل ملفات المصدر، يبني GitHub Actions الحزمة في `dist/worker.js` و`dist/worker.base64`؛ ثم يجب نشر الحزمة الجديدة إلى Cloudflare واختبارها من متصفح حقيقي.
