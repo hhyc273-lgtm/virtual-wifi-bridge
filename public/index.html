@@ -1,60 +1,43 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101a16">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101a16"><meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <meta name="description" content="Generals Arabia — لعبة استراتيجية حربية مباشرة عبر الإنترنت">
-  <title>Generals Arabia</title>
-  <link rel="stylesheet" href="/styles.css">
+  <title>Generals Arabia</title><link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="/" aria-label="Generals Arabia">
-      <span class="brand-mark">GA</span>
-      <span><strong>GENERALS ARABIA</strong><small>قيادة • استراتيجية • سيطرة</small></span>
-    </a>
-    <span class="connection"><i id="connectionDot"></i><span id="connectionText">جارٍ الاتصال</span></span>
-  </header>
-
-  <main class="layout">
-    <section class="hero">
-      <div class="eyebrow">ساحة المعركة تبدأ بقرار</div>
-      <h1>قُد جيشك.<br><em>واصنع حدودك.</em></h1>
-      <p>لعبة استراتيجية حربية آنية، مواجهة لاعب ضد لاعب، تبدأ من سوريا والعراق.</p>
-      <div class="hero-tags"><span>1 ضد 1</span><span>وقت حقيقي</span><span>خريطة تفاعلية</span></div>
-    </section>
-
-    <section class="panel" aria-labelledby="roomTitle">
-      <div class="panel-head"><div><div class="eyebrow">القيادة والسيطرة</div><h2 id="roomTitle">غرف المعارك</h2></div><span class="live-mark">ONLINE</span></div>
-      <label for="playerName">اسم القائد</label>
-      <input id="playerName" maxlength="20" placeholder="اكتب اسمك داخل اللعبة" autocomplete="nickname">
-      <button id="createRoom" class="primary">إنشاء غرفة جديدة <span>←</span></button>
-      <div class="separator"><span>أو انضم إلى معركة</span></div>
-      <div class="join-row"><input id="roomCode" maxlength="6" placeholder="رمز الغرفة" aria-label="رمز الغرفة" dir="ltr"><button id="joinRoom" class="secondary">انضمام</button></div>
-      <p id="feedback" class="feedback" role="status">أنشئ غرفة وشارك رمزها مع لاعب آخر.</p>
-    </section>
-
-    <section id="lobby" class="panel lobby hidden">
-      <div class="panel-head"><div><div class="eyebrow">غرفة المعركة</div><h2>بانتظار الخصم</h2></div><span id="roomStatus" class="status-pill">بانتظار لاعب</span></div>
-      <div class="room-code"><span>رمز الغرفة</span><strong id="roomCodeDisplay">------</strong><button id="copyCode" class="copy">نسخ</button></div>
-      <div id="players" class="players"></div>
-      <p class="muted">ستظهر حالة الاتصال هنا. تبدأ المباراة بعد اكتمال اللاعبين واعتماد قواعد البداية.</p>
-    </section>
-
-    <section class="map-preview">
-      <div class="map-copy"><div class="eyebrow">ميدان العمليات الأول</div><h2>سوريا والعراق</h2><p>الخريطة الجغرافية التفصيلية قيد التجهيز. لن نعرض حدوداً تقريبية على أنها حدود رسمية.</p></div>
-      <div class="map-art" aria-label="معاينة زخرفية للخريطة"><div class="map-grid"></div><span class="map-label label-one">سوريا</span><span class="map-label label-two">العراق</span><span class="map-pin pin-one"></span><span class="map-pin pin-two"></span></div>
-    </section>
-
-    <footer>نسخة تأسيسية قيد التطوير — إنشاء الغرف والاتصال المباشر فقط. أنظمة القتال والاقتصاد لم تُنفذ بعد.</footer>
-  </main>
-  <script src="/app.js" defer></script>
-  <script>if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));</script>
-</body>
-</html>
+<header class="topbar"><a class="brand" href="/" aria-label="Generals Arabia"><span class="brand-mark">GA</span><span><strong>GENERALS ARABIA</strong><small>قيادة • استراتيجية • سيطرة</small></span></a><span class="connection"><i id="connectionDot"></i><span id="connectionText">جارٍ الاتصال</span></span></header>
+<main class="layout">
+  <section class="hero"><div class="eyebrow">ساحة المعركة تبدأ بقرار</div><h1>قُد جيشك.<br><em>واصنع حدودك.</em></h1><p>لعبة استراتيجية حربية آنية، مواجهة لاعب ضد لاعب، على خريطة المحافظات في سوريا والعراق.</p><div class="hero-tags"><span>1 ضد 1</span><span>وقت حقيقي</span><span>32 محافظة</span></div></section>
+  <section class="panel" aria-labelledby="roomTitle"><div class="panel-head"><div><div class="eyebrow">القيادة والسيطرة</div><h2 id="roomTitle">غرف المعارك</h2></div><span class="live-mark">ONLINE</span></div>
+    <label for="playerName">اسم القائد</label><input id="playerName" maxlength="20" placeholder="اكتب اسمك داخل اللعبة" autocomplete="nickname">
+    <button id="createRoom" class="primary">إنشاء غرفة جديدة <span>←</span></button><div class="separator"><span>أو انضم إلى معركة</span></div>
+    <div class="join-row"><input id="roomCode" maxlength="6" placeholder="رمز الغرفة" aria-label="رمز الغرفة" dir="ltr"><button id="joinRoom" class="secondary">انضمام</button></div>
+    <p id="feedback" class="feedback" role="status">أنشئ غرفة وشارك رمزها مع لاعب آخر.</p>
+  </section>
+  <section id="lobby" class="panel lobby hidden"><div class="panel-head"><div><div class="eyebrow">غرفة المعركة</div><h2>معلومات المباراة</h2></div><span id="roomStatus" class="status-pill">بانتظار لاعب</span></div>
+    <div class="room-code"><span>رمز الغرفة</span><strong id="roomCodeDisplay">------</strong><button id="copyCode" class="copy">نسخ</button></div><div id="players" class="players"></div>
+    <p id="lobbyHint" class="muted">تبدأ المباراة تلقائياً عند انضمام اللاعب الثاني. سوريا للقائد الأول والعراق للقائد الثاني.</p>
+  </section>
+  <section id="gameView" class="game-view hidden">
+    <div class="game-head"><div><div class="eyebrow">مسرح العمليات</div><h2>سوريا والعراق</h2></div><div class="resources"><span>رصيد الذهب</span><strong id="gold">1500</strong><span id="countryName">—</span></div></div>
+    <div class="game-grid">
+      <div class="map-panel"><div class="map-toolbar"><span>اضغط محافظة لعرضها</span><span class="legend"><i class="mine-dot"></i> لك <i class="enemy-dot"></i> للخصم</span></div><svg id="warMap" viewBox="0 0 1000 680" role="img" aria-label="خريطة استراتيجية لمحافظات سوريا والعراق"></svg><div class="map-foot">الخريطة تمثيل استراتيجي للمحافظات وروابط الحركة، وليست حدوداً مساحية رسمية.</div></div>
+      <aside class="command-panel">
+        <div class="command-title"><span class="eyebrow">المحافظة المحددة</span><h3 id="provinceName">اختر محافظة</h3><p id="provinceOwner" class="muted">—</p></div>
+        <div class="stat-row"><span>المباني</span><b id="buildingCount">0 / 8</b></div><div id="buildingList" class="building-list"></div>
+        <div class="action-block"><label for="buildingType">إنشاء مبنى</label><select id="buildingType"><option value="gold_mine">منجم ذهب — 1500</option><option value="main_arms_factory">مصنع أسلحة رئيسي — 3000</option><option value="barracks">ثكنة — 2000</option><option value="war_airfield">مطار حربي — 5000</option><option value="hospital">مستشفى — 2500</option></select><button id="buildButton" class="secondary full">بناء</button></div>
+        <div class="action-block"><label for="unitType">تجنيد وحدات</label><select id="unitType"><option value="soldier">جنود</option><option value="fighter">مقاتلة</option><option value="helicopter">مروحية مستوى 1</option></select><button id="recruitButton" class="secondary full">تجنيد الوحدة</button></div>
+        <div class="action-block"><div class="section-label">قوات المحافظة</div><div id="unitList" class="unit-list"></div></div>
+        <p id="gameMessage" class="feedback">اختر وحدة ثم اختر محافظة مجاورة لتحريكها أو مهاجمتها.</p>
+      </aside>
+    </div>
+    <div id="winnerBanner" class="winner hidden"></div>
+  </section>
+  <footer>نسخة تجريبية قيد التطوير — أوامر اللعبة والتحقق من الموارد تتم على الخادم.</footer>
+</main>
+<script src="/app.js" defer></script><script>if("serviceWorker" in navigator)addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));</script>
+</body></html>
