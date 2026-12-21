@@ -15,6 +15,7 @@
 - [بنية الويب](docs/WEB_ARCHITECTURE.md): معمارية Cloudflare وGitHub وحالة التنفيذ.
 - [بروتوكول اللعب الشبكي](docs/ONLINE_PROTOCOL.md): إنشاء الغرف ورسائل الاتصال.
 - [خطة التطوير](docs/DEVELOPMENT_PLAN.md): مراحل بناء اللعبة.
+- [تطبيق Android وملف APK](docs/ANDROID_APP.md): طريقة تجهيز نسخة APK عبر GitHub Actions.
 
 ## قواعد العمل
 
