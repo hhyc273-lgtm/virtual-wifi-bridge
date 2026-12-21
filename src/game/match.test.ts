@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMatch, buildForPlayer, recruitUnit, moveUnit, processGameTick, mergeUnits, splitUnit, publicMatch } from "./match";
+import { createMatch, buildForPlayer, upgradeForPlayer, recruitUnit, moveUnit, processGameTick, mergeUnits, splitUnit, publicMatch } from "./match";
 
 function wealthy(state:any,playerId:string,gold:number){
   return {...state,economy:{...state.economy,players:{...state.economy.players,[playerId]:{...state.economy.players[playerId],gold}}}};
@@ -70,4 +70,23 @@ test("enemy units and buildings remain hidden until a battle reveals contact",()
   m.battles.anbar={provinceId:"anbar",attackerId:"p1",defenderId:"p2",startedAt:0,round:0};
   view=publicMatch(m,"p1");
   assert.equal(view.units.length,1);
+});
+
+test("splitting a mixed-level battalion restores each member's own stats and health",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
+  m=wealthy(m,"p1",8000);
+  const b=buildForPlayer(m,"p1","damascus","barracks",0);assert.equal(b.ok,true);if(!b.ok)return;m=b.state;
+  const first=recruitUnit(m,"p1","damascus","soldier",0);assert.equal(first.ok,true);if(!first.ok)return;m=first.state;
+  const barracks=m.economy.provinces.damascus.buildings.find(x=>x.type==="barracks")!;
+  const up=upgradeForPlayer(m,"p1","damascus",barracks.id,1000);assert.equal(up.ok,true);if(!up.ok)return;m=up.state;
+  const second=recruitUnit(m,"p1","damascus","soldier",2000);assert.equal(second.ok,true);if(!second.ok)return;m=second.state;
+  const members=Object.values(m.units);members[0].hp=10;
+  const merged=mergeUnits(m,"p1",members.map(x=>x.id),3000);assert.equal(merged.ok,true);if(!merged.ok)return;
+  const battalion=Object.values(merged.state.units)[0];assert.equal(battalion.hp,35);assert.equal(battalion.maxHp,40);assert.equal(battalion.damage,11);
+  const split=splitUnit(merged.state,"p1",battalion.id,4000);assert.equal(split.ok,true);if(!split.ok)return;
+  const restored=Object.values(split.state.units).sort((a,b)=>a.level-b.level);
+  assert.deepEqual(restored.map(u=>u.level),[1,2]);
+  assert.deepEqual(restored.map(u=>u.hp),[10,25]);
+  assert.deepEqual(restored.map(u=>u.maxHp),[15,25]);
+  assert.deepEqual(restored.map(u=>u.damage),[3,8]);
 });
