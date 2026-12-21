@@ -3,7 +3,7 @@ import { Room } from "./room";
 export { Room };
 
 interface Env {
-  ROOMS: DurableObjectNamespace;
+  ROOMS: DurableObjectNamespace<Room>;
   ASSETS: Fetcher;
 }
 
