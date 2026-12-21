@@ -30,7 +30,7 @@ const unitStats = (type:UnitType, level:number) => {
 const clone = (s:MatchState):MatchState => ({
   ...s, players:Object.fromEntries(Object.entries(s.players).map(([k,v])=>[k,{...v}])),
   economy:{players:Object.fromEntries(Object.entries(s.economy.players).map(([k,v])=>[k,{...v}])),provinces:Object.fromEntries(Object.entries(s.economy.provinces).map(([k,v])=>[k,{...v,buildings:v.buildings.map(b=>({...b}))}]))},
-  units:Object.fromEntries(Object.entries(s.units).map(([k,v])=>[k,{...v,components:(v.components??[{type:v.type,level:v.level,hp:v.hp,maxHp:v.maxHp,damage:v.damage}]).map(component=>({...component}))}])),
+  units:Object.fromEntries(Object.entries(s.units).map(([k,v])=>[k,{...v,components:(v.components??Array.from({length:Math.max(1,v.count??1)},()=>({type:v.type,level:v.level,hp:v.hp/Math.max(1,v.count??1),maxHp:v.maxHp/Math.max(1,v.count??1),damage:v.damage/Math.max(1,v.count??1)}))).map(component=>({...component}))}])),
   battles:Object.fromEntries(Object.entries(s.battles).map(([k,v])=>[k,{...v}]))
 });
 export function createMatch(playerA:{id:string;name:string},playerB:{id:string;name:string},now:number):MatchState {
