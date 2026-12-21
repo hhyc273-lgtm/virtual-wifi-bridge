@@ -1,129 +1,150 @@
 import { DurableObject } from "cloudflare:workers";
+import { createMatch, buildForPlayer, upgradeForPlayer, recruitUnit, moveUnit, processGameTick, publicMatch, type MatchState, type UnitType } from "./game/match";
+import type { BuildingType } from "./game/economy";
 
 interface RoomEnv {}
-
-interface Player {
-  id: string;
-  name: string;
-  token: string;
-  joinedAt: number;
-}
-
-interface RoomData {
-  code: string;
-  status: "waiting" | "full";
-  players: Player[];
-  createdAt: number;
-}
+interface Player { id:string; name:string; token:string; joinedAt:number; }
+interface RoomData { code:string; status:"waiting"|"full"|"started"; players:Player[]; createdAt:number; }
 
 export class Room extends DurableObject<RoomEnv> {
-  constructor(ctx: DurableObjectState, env: RoomEnv) {
-    super(ctx, env);
+  constructor(ctx:DurableObjectState,env:RoomEnv){super(ctx,env);}
+
+  async fetch(request:Request):Promise<Response>{
+    const url=new URL(request.url);
+    if(url.pathname==="/init"&&request.method==="POST")return this.initialize(request);
+    if(url.pathname==="/join"&&request.method==="POST")return this.join(request);
+    if(url.pathname==="/ws")return this.handleWebSocketConnect(request,url);
+    return Response.json({error:"Not found"},{status:404});
   }
 
-  async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    if (url.pathname === "/init" && request.method === "POST") return this.initialize(request);
-    if (url.pathname === "/join" && request.method === "POST") return this.join(request);
-    if (url.pathname === "/ws") return this.handleWebSocketConnect(request, url);
-    return Response.json({ error: "Not found" }, { status: 404 });
+  private async initialize(request:Request):Promise<Response>{
+    const existing=await this.ctx.storage.get<RoomData>("room");
+    if(existing)return Response.json({error:"الغرفة موجودة مسبقاً."},{status:409});
+    const body=await request.json() as {code:string;playerName:string};
+    const host:Player={id:crypto.randomUUID(),name:body.playerName,token:crypto.randomUUID(),joinedAt:Date.now()};
+    const room:RoomData={code:body.code,status:"waiting",players:[host],createdAt:Date.now()};
+    await this.ctx.storage.put("room",room);
+    return Response.json(this.joinResponse(room,host));
   }
 
-  private async initialize(request: Request): Promise<Response> {
-    const existing = await this.ctx.storage.get<RoomData>("room");
-    if (existing) return Response.json({ error: "الغرفة موجودة مسبقاً." }, { status: 409 });
-    const body = await request.json() as { code: string; playerName: string };
-    const host: Player = {
-      id: crypto.randomUUID(),
-      name: body.playerName,
-      token: crypto.randomUUID(),
-      joinedAt: Date.now()
-    };
-    const room: RoomData = { code: body.code, status: "waiting", players: [host], createdAt: Date.now() };
-    await this.ctx.storage.put("room", room);
-    return Response.json({
-      code: room.code,
-      playerId: host.id,
-      token: host.token,
-      players: room.players.map(({ id, name }) => ({ id, name })),
-      status: room.status
-    });
+  private async join(request:Request):Promise<Response>{
+    const room=await this.ctx.storage.get<RoomData>("room");
+    if(!room)return Response.json({error:"الغرفة غير موجودة."},{status:404});
+    if(room.players.length>=2)return Response.json({error:"الغرفة مكتملة."},{status:409});
+    const body=await request.json() as {playerName:string};
+    const player:Player={id:crypto.randomUUID(),name:body.playerName,token:crypto.randomUUID(),joinedAt:Date.now()};
+    room.players.push(player);room.status="started";
+    const match=createMatch(
+      {id:room.players[0].id,name:room.players[0].name},
+      {id:player.id,name:player.name},Date.now()
+    );
+    await this.ctx.storage.put("room",room);
+    await this.ctx.storage.put("match",match);
+    await this.ctx.storage.setAlarm(Date.now()+1000);
+    this.broadcast({type:"room_updated",room:this.publicRoom(room)});
+    this.broadcastMatch(match);
+    return Response.json(this.joinResponse(room,player));
   }
 
-  private async join(request: Request): Promise<Response> {
-    const room = await this.ctx.storage.get<RoomData>("room");
-    if (!room) return Response.json({ error: "الغرفة غير موجودة." }, { status: 404 });
-    if (room.players.length >= 2) return Response.json({ error: "الغرفة مكتملة." }, { status: 409 });
-    const body = await request.json() as { playerName: string };
-    const player: Player = {
-      id: crypto.randomUUID(),
-      name: body.playerName,
-      token: crypto.randomUUID(),
-      joinedAt: Date.now()
-    };
-    room.players.push(player);
-    room.status = "full";
-    await this.ctx.storage.put("room", room);
-    this.broadcast({ type: "room_updated", room: this.publicRoom(room) });
-    return Response.json({
-      code: room.code,
-      playerId: player.id,
-      token: player.token,
-      players: room.players.map(({ id, name }) => ({ id, name })),
-      status: room.status
-    });
+  private joinResponse(room:RoomData,player:Player){
+    return {code:room.code,playerId:player.id,token:player.token,players:room.players.map(({id,name})=>({id,name})),status:room.status};
   }
 
-  private async handleWebSocketConnect(request: Request, url: URL): Promise<Response> {
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return new Response("WebSocket required", { status: 426 });
+  private async handleWebSocketConnect(request:Request,url:URL):Promise<Response>{
+    if(request.headers.get("Upgrade")!=="websocket")return new Response("WebSocket required",{status:426});
+    const room=await this.ctx.storage.get<RoomData>("room");
+    if(!room)return Response.json({error:"الغرفة غير موجودة."},{status:404});
+    const playerId=url.searchParams.get("playerId"),token=url.searchParams.get("token");
+    const player=room.players.find(p=>p.id===playerId&&p.token===token);
+    if(!player)return Response.json({error:"بيانات اللاعب غير صحيحة."},{status:401});
+    const pair=new WebSocketPair(),client=pair[0],server=pair[1];
+    this.ctx.acceptWebSocket(server,[player.id]);
+    server.send(JSON.stringify({type:"room_updated",room:this.publicRoom(room)}));
+    const match=await this.ctx.storage.get<MatchState>("match");
+    if(match)server.send(JSON.stringify({type:"match_state",match:publicMatch(match,player.id)}));
+    return new Response(null,{status:101,webSocket:client});
+  }
+
+  async webSocketMessage(socket:WebSocket,message:string|ArrayBuffer):Promise<void>{
+    if(typeof message!=="string")return;
+    let data:{type?:string;provinceId?:string;buildingId?:string;buildingType?:BuildingType;unitType?:UnitType;unitId?:string;targetProvinceId?:string;level?:number};
+    try{data=JSON.parse(message);}catch{return;}
+    if(data.type==="ping"){socket.send(JSON.stringify({type:"pong",at:Date.now()}));return;}
+    const playerId=this.ctx.getTags(socket)[0];
+    if(!playerId)return;
+    const room=await this.ctx.storage.get<RoomData>("room");
+    if(!room||room.status!=="started")return this.sendError(socket,"المباراة لم تبدأ بعد.");
+    let match=await this.ctx.storage.get<MatchState>("match");
+    if(!match)return this.sendError(socket,"بيانات المباراة غير متاحة.");
+    const now=Date.now();
+    const result=processGameTick(match,now);
+    if(!result.ok)return this.sendError(socket,"تعذر تحديث وقت المباراة.");
+    match=result.state;
+    let action;
+    switch(data.type){
+      case "build":
+        if(!data.provinceId||!data.buildingType)return this.sendError(socket,"بيانات البناء ناقصة.");
+        action=buildForPlayer(match,playerId,data.provinceId,data.buildingType,now);break;
+      case "upgrade":
+        if(!data.provinceId||!data.buildingId)return this.sendError(socket,"بيانات الترقية ناقصة.");
+        action=upgradeForPlayer(match,playerId,data.provinceId,data.buildingId,now);break;
+      case "recruit":
+        if(!data.provinceId||!data.unitType)return this.sendError(socket,"بيانات التجنيد ناقصة.");
+        action=recruitUnit(match,playerId,data.provinceId,data.unitType,now,data.level);break;
+      case "move":
+        if(!data.unitId||!data.targetProvinceId)return this.sendError(socket,"بيانات الحركة ناقصة.");
+        action=moveUnit(match,playerId,data.unitId,data.targetProvinceId,now);break;
+      default:return this.sendError(socket,"الأمر غير معروف.");
     }
-    const room = await this.ctx.storage.get<RoomData>("room");
-    if (!room) return Response.json({ error: "الغرفة غير موجودة." }, { status: 404 });
-    const playerId = url.searchParams.get("playerId");
-    const token = url.searchParams.get("token");
-    const player = room.players.find(p => p.id === playerId && p.token === token);
-    if (!player) return Response.json({ error: "بيانات اللاعب غير صحيحة." }, { status: 401 });
-
-    const pair = new WebSocketPair();
-    const client = pair[0];
-    const server = pair[1];
-    this.ctx.acceptWebSocket(server, [player.id]);
-    server.send(JSON.stringify({ type: "room_updated", room: this.publicRoom(room) }));
-    return new Response(null, { status: 101, webSocket: client });
+    if(!action.ok){await this.ctx.storage.put("match",match);return this.sendError(socket,this.errorText(action.error));}
+    match=action.state;
+    await this.ctx.storage.put("match",match);
+    await this.ctx.storage.setAlarm(Date.now()+1000);
+    this.broadcastMatch(match);
+    if(action.message)this.broadcast({type:"game_notice",message:action.message});
   }
 
-  webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): void {
-    if (typeof message !== "string") return;
-    let data: { type?: string };
-    try { data = JSON.parse(message); } catch { return; }
-    if (data.type === "ping") socket.send(JSON.stringify({ type: "pong", at: Date.now() }));
-    // Game commands will be added only after their rules and validation are specified.
+  async alarm():Promise<void>{
+    let match=await this.ctx.storage.get<MatchState>("match");
+    if(!match)return;
+    const result=processGameTick(match,Date.now());
+    if(!result.ok)return;
+    match=result.state;
+    await this.ctx.storage.put("match",match);
+    this.broadcastMatch(match);
+    if(!match.winnerId)await this.ctx.storage.setAlarm(Date.now()+1000);
   }
 
-  webSocketClose(socket: WebSocket, code: number, reason: string): void {
-    try {
-      if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) {
-        socket.close(code, reason);
-      } else {
-        socket.close();
-      }
-    } catch { /* already closed */ }
+  private publicRoom(room:RoomData){
+    return {code:room.code,status:room.status,players:room.players.map(({id,name})=>({id,name})),createdAt:room.createdAt};
   }
-
-  private publicRoom(room: RoomData) {
-    return {
-      code: room.code,
-      status: room.status,
-      players: room.players.map(({ id, name }) => ({ id, name })),
-      createdAt: room.createdAt
-    };
-  }
-
-  private broadcast(message: unknown) {
-    const payload = JSON.stringify(message);
-    for (const socket of this.ctx.getWebSockets()) {
-      try { socket.send(payload); } catch { /* stale connection */ }
+  private broadcastMatch(match:MatchState){
+    for(const socket of this.ctx.getWebSockets()){
+      const playerId=this.ctx.getTags(socket)[0];
+      if(!playerId)continue;
+      try{socket.send(JSON.stringify({type:"match_state",match:publicMatch(match,playerId)}));}catch{}
     }
+  }
+  private broadcast(message:unknown){
+    const payload=JSON.stringify(message);
+    for(const socket of this.ctx.getWebSockets()){try{socket.send(payload);}catch{}}
+  }
+  private sendError(socket:WebSocket,message:string){try{socket.send(JSON.stringify({type:"command_error",message}));}catch{}}
+  private errorText(error:string){
+    const messages:Record<string,string>={
+      PLAYER_NOT_FOUND:"اللاعب غير موجود.",PROVINCE_NOT_FOUND:"المحافظة غير موجودة.",NOT_PROVINCE_OWNER:"لا تملك هذه المحافظة.",
+      BUILDING_NOT_FOUND:"المبنى غير موجود.",UNKNOWN_BUILDING:"نوع المبنى غير معروف.",INSUFFICIENT_GOLD:"الذهب غير كافٍ.",
+      PROVINCE_SLOTS_FULL:"اكتملت خانات البناء في المحافظة.",HOSPITAL_ALREADY_EXISTS:"يوجد مستشفى بالفعل في هذه المحافظة.",
+      MAX_LEVEL_REACHED:"وصل المبنى إلى المستوى الأقصى.",BUILDING_NOT_UPGRADEABLE:"هذا المبنى غير قابل للترقية.",
+      INVALID_TIME:"توقيت العملية غير صالح.",NEED_BARRACKS:"تحتاج إلى ثكنة لتجنيد الجنود.",NEED_AIRFIELD:"تحتاج إلى مطار حربي.",
+      HELICOPTER_REQUIRES_AIRFIELD_LEVEL_3:"المروحية تتطلب مطاراً حربياً بالمستوى الثالث.",INVALID_UNIT_LEVEL:"مستوى الوحدة غير صالح.",
+      UNIT_LEVEL_MATCHES_FACILITY:"مستوى الوحدة يطابق مستوى المبنى.",UNIT_NOT_FOUND:"الوحدة غير موجودة.",NOT_UNIT_OWNER:"هذه الوحدة ليست لك.",
+      UNIT_IN_BATTLE:"لا يمكن تحريك وحدة أثناء المعركة.",PROVINCES_NOT_CONNECTED:"لا يوجد اتصال بري مباشر بين المحافظات.",
+      AIRCRAFT_REQUIRES_DESTINATION_AIRFIELD:"تحتاج الطائرات إلى مطار حربي في المحافظة المستهدفة.",PROVINCE_ALREADY_IN_ENEMY_BATTLE:"المحافظة تخوض معركة بالفعل."
+    };
+    return messages[error]??"تعذر تنفيذ الأمر.";
+  }
+  webSocketClose(socket:WebSocket,code:number,reason:string):void{
+    try{if(code>=1000&&code<5000&&![1004,1005,1006,1015].includes(code))socket.close(code,reason);else socket.close();}catch{}
   }
 }
