@@ -1,0 +1,288 @@
+{
+  "schema_version": 1,
+  "project": "Generals Arabia",
+  "status": "design_data_not_runtime_implementation",
+  "currency": "gold",
+  "starting_resources": {
+    "gold": 1500
+  },
+  "resources": [
+    "gold",
+    "oil",
+    "iron"
+  ],
+  "rules": {
+    "province_building_slots": 8,
+    "hospital_limit_per_province": 1,
+    "building_upgrade_uses_extra_slot": false,
+    "unit_ammo_unlimited": true,
+    "periodic_unit_oil_consumption": false,
+    "population_cap_defined": false,
+    "day_night_cycle": false,
+    "victory": "occupy_all_opponent_provinces"
+  },
+  "buildings": {
+    "gold_mine": {
+      "name_ar": "منجم الذهب",
+      "levels": {
+        "1": {
+          "build_cost_gold": 1500,
+          "production": {
+            "resource": "gold",
+            "amount": 150,
+            "every_seconds": 5
+          }
+        },
+        "2": {
+          "upgrade_cost_gold": null,
+          "production": {
+            "resource": "gold",
+            "amount": 150,
+            "every_seconds": 3
+          }
+        },
+        "3": {
+          "upgrade_cost_gold": null,
+          "production": {
+            "resource": "gold",
+            "amount": 170,
+            "every_seconds": 1
+          }
+        }
+      }
+    },
+    "main_arms_factory": {
+      "name_ar": "مصنع الأسلحة الرئيسي",
+      "build_cost_gold": 3000,
+      "upgradeable": false,
+      "unlocks_details": "not_defined"
+    },
+    "oil_field": {
+      "name_ar": "حقل النفط",
+      "levels": {
+        "1": {
+          "build_cost_gold": 5000,
+          "production": {
+            "resource": "oil",
+            "amount": 300,
+            "every_seconds": 5
+          }
+        },
+        "2": {
+          "upgrade_cost_gold": 3000,
+          "production": {
+            "resource": "oil",
+            "amount": 3000,
+            "every_seconds": 4
+          },
+          "confirmation_required": true
+        },
+        "3": {
+          "upgrade_cost_gold": 4000,
+          "production": {
+            "resource": "oil",
+            "amount": 400,
+            "every_seconds": 2
+          }
+        }
+      }
+    },
+    "iron_factory": {
+      "name_ar": "مصنع الحديد",
+      "levels": {
+        "1": {
+          "build_cost_gold": 2000,
+          "production": {
+            "resource": "iron",
+            "amount": 180,
+            "every_seconds": 5
+          }
+        },
+        "2": {
+          "upgrade_cost_gold": 1500,
+          "production": {
+            "resource": "iron",
+            "amount": 200,
+            "every_seconds": 3
+          }
+        },
+        "3": {
+          "upgrade_cost_gold": 3000,
+          "production": {
+            "resource": "iron",
+            "amount": 250,
+            "every_seconds": 2
+          }
+        }
+      }
+    },
+    "barracks": {
+      "name_ar": "معسكر الجنود",
+      "levels": {
+        "1": {
+          "build_cost_gold": 2000,
+          "unlocked_unit": "soldier_1"
+        },
+        "2": {
+          "upgrade_cost_gold": 2000,
+          "unlocked_unit": "soldier_2"
+        },
+        "3": {
+          "upgrade_cost_gold": 3000,
+          "unlocked_unit": "soldier_3"
+        }
+      },
+      "upgrade_affects_existing_units": false
+    },
+    "war_airfield": {
+      "name_ar": "المطار الحربي",
+      "levels": {
+        "1": {
+          "build_cost_gold": 5000
+        },
+        "2": {
+          "upgrade_cost_gold": 3000
+        },
+        "3": {
+          "upgrade_cost_gold": 6000
+        }
+      },
+      "upgrade_affects_existing_units": false,
+      "helicopters_unlocked_at_level": 3
+    },
+    "hospital": {
+      "name_ar": "المستشفى",
+      "max_per_province": 1,
+      "levels": {
+        "1": {
+          "build_cost_gold": 2500,
+          "heal_fraction_of_max_hp": 0.1,
+          "interval_seconds": 30
+        },
+        "2": {
+          "upgrade_cost_gold": 3500,
+          "heal_fraction_of_max_hp": 0.12,
+          "interval_seconds": 30
+        },
+        "3": {
+          "upgrade_cost_gold": 5000,
+          "heal_fraction_of_max_hp": 0.15,
+          "interval_seconds": 30
+        }
+      },
+      "heals_allied_units_in_same_province": true,
+      "works_during_battle": true,
+      "distributes_healing_equally": true,
+      "healing_exceeds_max_hp": false,
+      "stops_when_destroyed": true
+    }
+  },
+  "units": {
+    "soldier_1": {
+      "name_ar": "جندي مستوى 1",
+      "class": "ground",
+      "purchase_cost_gold": 1000,
+      "max_hp": 15,
+      "damage": 3
+    },
+    "soldier_2": {
+      "name_ar": "جندي مستوى 2",
+      "class": "ground",
+      "purchase_cost_gold": 1500,
+      "max_hp": 25,
+      "damage": 8
+    },
+    "soldier_3": {
+      "name_ar": "جندي مستوى 3",
+      "class": "ground",
+      "purchase_cost_gold": 2500,
+      "max_hp": 35,
+      "damage": 15
+    },
+    "fighter_1": {
+      "name_ar": "مقاتلة مستوى 1",
+      "class": "air",
+      "purchase_cost_gold": 3000,
+      "max_hp": 50,
+      "damage": 30
+    },
+    "fighter_2": {
+      "name_ar": "مقاتلة مستوى 2",
+      "class": "air",
+      "purchase_cost_gold": 4000,
+      "max_hp": 65,
+      "damage": 36
+    },
+    "fighter_3": {
+      "name_ar": "مقاتلة مستوى 3",
+      "class": "air",
+      "purchase_cost_gold": 5000,
+      "max_hp": 75,
+      "damage": 45
+    },
+    "attack_helicopter_1": {
+      "name_ar": "مروحية هجومية مستوى 1",
+      "class": "air",
+      "purchase_cost_gold": 4500,
+      "max_hp": 100,
+      "damage": 30,
+      "requires_airfield_level": 3
+    },
+    "attack_helicopter_2": {
+      "name_ar": "مروحية هجومية مستوى 2",
+      "class": "air",
+      "purchase_cost_gold": 5000,
+      "max_hp": 120,
+      "damage": 45,
+      "requires_airfield_level": 3
+    }
+  },
+  "group_rules": {
+    "ground_units_can_merge_with_ground_units": true,
+    "air_units_can_merge_with_air_units": true,
+    "ground_air_mixed_group_allowed": false,
+    "group_hp": "sum_of_current_unit_hp",
+    "group_damage": "sum_of_unit_damage",
+    "units_keep_individual_level_stats": true,
+    "units_can_be_separated_after_merge": true
+  },
+  "withdrawal": {
+    "allowed_destinations": "any_province_owned_by_the_withdrawing_player",
+    "destination_change_after_start": false,
+    "player_controls_units_during_withdrawal": false,
+    "health_loss_fraction": 0.3,
+    "temporary_damage_reduction_fraction": 0.2,
+    "enemy_can_attack_during_withdrawal": true
+  },
+  "reconnaissance": {
+    "recon_only": true,
+    "detected_information_accuracy": 1,
+    "enemy_new_movements_hidden_outside_vision": true,
+    "alert_player_when_own_units_detected": true
+  },
+  "weather": {
+    "random_and_changing": true,
+    "affects_units": true,
+    "effect_values_defined": false,
+    "examples": [
+      "مشمس",
+      "مطر",
+      "عواصف ترابية",
+      "ضباب",
+      "عواصف شديدة"
+    ]
+  },
+  "unresolved": [
+    "gold_mine_upgrade_costs_levels_2_and_3",
+    "confirm_oil_field_level_2_output_3000_every_4_seconds",
+    "main_arms_factory_unlocks_and_production_slots",
+    "tank_and_other_ground_unit_stats_and_prices",
+    "unit_production_times_and_queue_limits",
+    "building_hp_repair_and_rebuild_costs",
+    "ground_unit_movement_and_routes",
+    "combat_rate_range_speed_armor_and_damage_resolution",
+    "reconnaissance_ranges_and_information_retention",
+    "weather_numeric_effects",
+    "online_rooms_authority_synchronization_and_reconnection"
+  ]
+}
