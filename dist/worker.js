@@ -386,24 +386,29 @@ var Room = class extends DurableObject {
     return Response.json(this.joinResponse(room, host));
   }
   async join(request) {
-    const room = await this.ctx.storage.get("room");
-    if (!room) return Response.json({ error: "\u0627\u0644\u063A\u0631\u0641\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629." }, { status: 404 });
-    if (room.players.length >= 2) return Response.json({ error: "\u0627\u0644\u063A\u0631\u0641\u0629 \u0645\u0643\u062A\u0645\u0644\u0629." }, { status: 409 });
     const body = await request.json();
-    const player = { id: crypto.randomUUID(), name: body.playerName, token: crypto.randomUUID(), joinedAt: Date.now() };
-    room.players.push(player);
-    room.status = "started";
-    const match = createMatch(
-      { id: room.players[0].id, name: room.players[0].name },
-      { id: player.id, name: player.name },
-      Date.now()
-    );
-    await this.ctx.storage.put("room", room);
-    await this.ctx.storage.put("match", match);
-    await this.ctx.storage.setAlarm(Date.now() + 1e3);
-    this.broadcast({ type: "room_updated", room: this.publicRoom(room) });
-    this.broadcastMatch(match);
-    return Response.json(this.joinResponse(room, player));
+    const now = Date.now();
+    const outcome = await this.ctx.storage.transaction(async (txn) => {
+      const room = await txn.get("room");
+      if (!room) return { error: "\u0627\u0644\u063A\u0631\u0641\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629.", status: 404 };
+      if (room.players.length >= 2) return { error: "\u0627\u0644\u063A\u0631\u0641\u0629 \u0645\u0643\u062A\u0645\u0644\u0629.", status: 409 };
+      const player = { id: crypto.randomUUID(), name: body.playerName, token: crypto.randomUUID(), joinedAt: now };
+      room.players.push(player);
+      room.status = "started";
+      const match = createMatch(
+        { id: room.players[0].id, name: room.players[0].name },
+        { id: player.id, name: player.name },
+        now
+      );
+      await txn.put("room", room);
+      await txn.put("match", match);
+      return { room, player, match };
+    });
+    if ("error" in outcome) return Response.json({ error: outcome.error }, { status: outcome.status });
+    await this.ctx.storage.setAlarm(now + 1e3);
+    this.broadcast({ type: "room_updated", room: this.publicRoom(outcome.room) });
+    this.broadcastMatch(outcome.match);
+    return Response.json(this.joinResponse(outcome.room, outcome.player));
   }
   joinResponse(room, player) {
     return { code: room.code, playerId: player.id, token: player.token, players: room.players.map(({ id, name }) => ({ id, name })), status: room.status };
@@ -436,63 +441,80 @@ var Room = class extends DurableObject {
     }
     const playerId = this.ctx.getTags(socket)[0];
     if (!playerId) return;
-    const room = await this.ctx.storage.get("room");
-    if (!room || room.status !== "started") return this.sendError(socket, "\u0627\u0644\u0645\u0628\u0627\u0631\u0627\u0629 \u0644\u0645 \u062A\u0628\u062F\u0623 \u0628\u0639\u062F.");
-    let match = await this.ctx.storage.get("match");
-    if (!match) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0645\u0628\u0627\u0631\u0627\u0629 \u063A\u064A\u0631 \u0645\u062A\u0627\u062D\u0629.");
-    if (match.winnerId) return this.sendError(socket, "\u0627\u0646\u062A\u0647\u062A \u0627\u0644\u0645\u0628\u0627\u0631\u0627\u0629 \u0628\u0627\u0644\u0641\u0639\u0644.");
+    if (data.type === "build" && (!data.provinceId || !data.buildingType)) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0628\u0646\u0627\u0621 \u0646\u0627\u0642\u0635\u0629.");
+    if (data.type === "upgrade" && (!data.provinceId || !data.buildingId)) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u062A\u0631\u0642\u064A\u0629 \u0646\u0627\u0642\u0635\u0629.");
+    if (data.type === "recruit" && (!data.provinceId || !data.unitType)) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u062A\u062C\u0646\u064A\u062F \u0646\u0627\u0642\u0635\u0629.");
+    if (data.type === "move" && (!data.unitId || !data.targetProvinceId)) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u062D\u0631\u0643\u0629 \u0646\u0627\u0642\u0635\u0629.");
+    if (data.type === "merge" && !data.unitIds) return this.sendError(socket, "\u062D\u062F\u062F \u0627\u0644\u0648\u062D\u062F\u0627\u062A \u0627\u0644\u0645\u0631\u0627\u062F \u062F\u0645\u062C\u0647\u0627.");
+    if (data.type === "split" && !data.unitId) return this.sendError(socket, "\u062D\u062F\u062F \u0627\u0644\u0643\u062A\u064A\u0628\u0629 \u0627\u0644\u0645\u0631\u0627\u062F \u062A\u0642\u0633\u064A\u0645\u0647\u0627.");
     const now = Date.now();
-    const result = processGameTick(match, now);
-    if (!result.ok) return this.sendError(socket, "\u062A\u0639\u0630\u0631 \u062A\u062D\u062F\u064A\u062B \u0648\u0642\u062A \u0627\u0644\u0645\u0628\u0627\u0631\u0627\u0629.");
-    match = result.state;
-    let action;
-    switch (data.type) {
-      case "build":
-        if (!data.provinceId || !data.buildingType) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0628\u0646\u0627\u0621 \u0646\u0627\u0642\u0635\u0629.");
-        action = buildForPlayer(match, playerId, data.provinceId, data.buildingType, now);
-        break;
-      case "upgrade":
-        if (!data.provinceId || !data.buildingId) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u062A\u0631\u0642\u064A\u0629 \u0646\u0627\u0642\u0635\u0629.");
-        action = upgradeForPlayer(match, playerId, data.provinceId, data.buildingId, now);
-        break;
-      case "recruit":
-        if (!data.provinceId || !data.unitType) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u062A\u062C\u0646\u064A\u062F \u0646\u0627\u0642\u0635\u0629.");
-        action = recruitUnit(match, playerId, data.provinceId, data.unitType, now, data.level);
-        break;
-      case "move":
-        if (!data.unitId || !data.targetProvinceId) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u062D\u0631\u0643\u0629 \u0646\u0627\u0642\u0635\u0629.");
-        action = moveUnit(match, playerId, data.unitId, data.targetProvinceId, now);
-        break;
-      case "merge":
-        if (!data.unitIds) return this.sendError(socket, "\u062D\u062F\u062F \u0627\u0644\u0648\u062D\u062F\u0627\u062A \u0627\u0644\u0645\u0631\u0627\u062F \u062F\u0645\u062C\u0647\u0627.");
-        action = mergeUnits(match, playerId, data.unitIds, now);
-        break;
-      case "split":
-        if (!data.unitId) return this.sendError(socket, "\u062D\u062F\u062F \u0627\u0644\u0643\u062A\u064A\u0628\u0629 \u0627\u0644\u0645\u0631\u0627\u062F \u062A\u0642\u0633\u064A\u0645\u0647\u0627.");
-        action = splitUnit(match, playerId, data.unitId, now);
-        break;
-      default:
-        return this.sendError(socket, "\u0627\u0644\u0623\u0645\u0631 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641.");
+    const outcome = await this.ctx.storage.transaction(async (txn) => {
+      const room = await txn.get("room");
+      if (!room || room.status !== "started") return { error: "\u0627\u0644\u0645\u0628\u0627\u0631\u0627\u0629 \u0644\u0645 \u062A\u0628\u062F\u0623 \u0628\u0639\u062F." };
+      let match = await txn.get("match");
+      if (!match) return { error: "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0645\u0628\u0627\u0631\u0627\u0629 \u063A\u064A\u0631 \u0645\u062A\u0627\u062D\u0629." };
+      if (match.winnerId) return { error: "\u0627\u0646\u062A\u0647\u062A \u0627\u0644\u0645\u0628\u0627\u0631\u0627\u0629 \u0628\u0627\u0644\u0641\u0639\u0644." };
+      const tick = processGameTick(match, now);
+      if (!tick.ok) return { error: "\u062A\u0639\u0630\u0631 \u062A\u062D\u062F\u064A\u062B \u0648\u0642\u062A \u0627\u0644\u0645\u0628\u0627\u0631\u0627\u0629." };
+      match = tick.state;
+      if (match.winnerId) {
+        await txn.put("match", match);
+        return { error: "\u0627\u0646\u062A\u0647\u062A \u0627\u0644\u0645\u0628\u0627\u0631\u0627\u0629 \u0628\u0627\u0644\u0641\u0639\u0644." };
+      }
+      let action;
+      switch (data.type) {
+        case "build":
+          action = buildForPlayer(match, playerId, data.provinceId, data.buildingType, now);
+          break;
+        case "upgrade":
+          action = upgradeForPlayer(match, playerId, data.provinceId, data.buildingId, now);
+          break;
+        case "recruit":
+          action = recruitUnit(match, playerId, data.provinceId, data.unitType, now, data.level);
+          break;
+        case "move":
+          action = moveUnit(match, playerId, data.unitId, data.targetProvinceId, now);
+          break;
+        case "merge":
+          action = mergeUnits(match, playerId, data.unitIds, now);
+          break;
+        case "split":
+          action = splitUnit(match, playerId, data.unitId, now);
+          break;
+        default:
+          await txn.put("match", match);
+          return { error: "\u0627\u0644\u0623\u0645\u0631 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641." };
+      }
+      if (!action.ok) {
+        await txn.put("match", match);
+        return { error: this.errorText(action.error) };
+      }
+      match = action.state;
+      await txn.put("match", match);
+      return { match, message: action.message };
+    });
+    if ("error" in outcome && outcome.error) {
+      this.sendError(socket, outcome.error);
+      return;
     }
-    if (!action.ok) {
-      await this.ctx.storage.put("match", match);
-      return this.sendError(socket, this.errorText(action.error));
-    }
-    match = action.state;
-    await this.ctx.storage.put("match", match);
+    if (!outcome.match) return;
     await this.ctx.storage.setAlarm(Date.now() + 1e3);
-    this.broadcastMatch(match);
-    if (action.message) this.broadcast({ type: "game_notice", message: action.message });
+    this.broadcastMatch(outcome.match);
+    if (outcome.message) this.broadcast({ type: "game_notice", message: outcome.message });
   }
   async alarm() {
-    let match = await this.ctx.storage.get("match");
-    if (!match) return;
-    const result = processGameTick(match, Date.now());
-    if (!result.ok) return;
-    match = result.state;
-    await this.ctx.storage.put("match", match);
-    this.broadcastMatch(match);
-    if (!match.winnerId) await this.ctx.storage.setAlarm(Date.now() + 1e3);
+    const now = Date.now();
+    const outcome = await this.ctx.storage.transaction(async (txn) => {
+      const match = await txn.get("match");
+      if (!match) return null;
+      const result = processGameTick(match, now);
+      if (!result.ok) return null;
+      await txn.put("match", result.state);
+      return result.state;
+    });
+    if (!outcome) return;
+    this.broadcastMatch(outcome);
+    if (!outcome.winnerId) await this.ctx.storage.setAlarm(now + 1e3);
   }
   publicRoom(room) {
     return { code: room.code, status: room.status, players: room.players.map(({ id, name }) => ({ id, name })), createdAt: room.createdAt };
