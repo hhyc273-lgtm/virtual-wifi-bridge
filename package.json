@@ -1,0 +1,25 @@
+{
+  "name": "generals-arabia",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "android:sync": "cap sync android",
+    "test": "tsx --test src/game/economy.test.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20261221.0",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.52.0",
+    "@capacitor/cli": "^7.4.3",
+    "tsx": "^4.20.6",
+    "@types/node": "^22.19.0"
+  },
+  "dependencies": {
+    "@capacitor/core": "^7.4.3",
+    "@capacitor/android": "^7.4.3"
+  }
+}
