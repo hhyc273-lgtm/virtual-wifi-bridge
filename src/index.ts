@@ -1,6 +1,7 @@
 import { Room } from "./room";
 import { PROVINCES } from "./game/map";
 import { EMBEDDED_ASSETS } from "./embedded-assets";
+// Static UI files are embedded into the Worker bundle for one-step deployment.
 
 export { Room };
 
