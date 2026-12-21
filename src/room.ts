@@ -76,6 +76,7 @@ export class Room extends DurableObject<RoomEnv> {
     if(!room||room.status!=="started")return this.sendError(socket,"المباراة لم تبدأ بعد.");
     let match=await this.ctx.storage.get<MatchState>("match");
     if(!match)return this.sendError(socket,"بيانات المباراة غير متاحة.");
+    if(match.winnerId)return this.sendError(socket,"انتهت المباراة بالفعل.");
     const now=Date.now();
     const result=processGameTick(match,now);
     if(!result.ok)return this.sendError(socket,"تعذر تحديث وقت المباراة.");
@@ -94,6 +95,12 @@ export class Room extends DurableObject<RoomEnv> {
       case "move":
         if(!data.unitId||!data.targetProvinceId)return this.sendError(socket,"بيانات الحركة ناقصة.");
         action=moveUnit(match,playerId,data.unitId,data.targetProvinceId,now);break;
+      case "merge":
+        if(!data.unitIds)return this.sendError(socket,"حدد الوحدات المراد دمجها.");
+        action=mergeUnits(match,playerId,data.unitIds,now);break;
+      case "split":
+        if(!data.unitId)return this.sendError(socket,"حدد الكتيبة المراد تقسيمها.");
+        action=splitUnit(match,playerId,data.unitId,now);break;
       default:return this.sendError(socket,"الأمر غير معروف.");
     }
     if(!action.ok){await this.ctx.storage.put("match",match);return this.sendError(socket,this.errorText(action.error));}
