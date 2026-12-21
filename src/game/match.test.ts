@@ -40,7 +40,7 @@ test("hospital heals friendly units by its level percentage every 30 seconds",()
   const b=buildForPlayer(m,"p1","damascus","barracks",0);assert.equal(b.ok,true);if(!b.ok)return;m=b.state;
   const h=buildForPlayer(m,"p1","damascus","hospital",0);assert.equal(h.ok,true);if(!h.ok)return;m=h.state;
   const r=recruitUnit(m,"p1","damascus","soldier",0);assert.equal(r.ok,true);if(!r.ok)return;m=r.state;
-  const unit=Object.values(m.units)[0];unit.hp=5;
+  const unit=Object.values(m.units)[0];unit.hp=5;unit.components[0].hp=5;
   const tick=processGameTick(m,30000);assert.equal(tick.ok,true);if(!tick.ok)return;
   assert.equal(tick.state.units[unit.id].hp,6.5);
 });
@@ -62,7 +62,7 @@ test("enemy units and buildings remain hidden until a battle reveals contact",()
   let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
   m=wealthy(m,"p2",5000);
   const built=buildForPlayer(m,"p2","anbar","barracks",0);assert.equal(built.ok,true);if(!built.ok)return;m=built.state;
-  m.units.enemy={id:"enemy",ownerId:"p2",provinceId:"anbar",type:"soldier",level:1,count:1,hp:15,maxHp:15,damage:3,createdAt:0};
+  m.units.enemy={id:"enemy",ownerId:"p2",provinceId:"anbar",type:"soldier",level:1,count:1,hp:15,maxHp:15,damage:3,components:[{type:"soldier",level:1,hp:15,maxHp:15,damage:3}],createdAt:0};
   let view=publicMatch(m,"p1");
   assert.equal(view.units.length,0);
   assert.equal(view.provinces.find(p=>p.id==="anbar")?.intelKnown,false);
@@ -80,7 +80,7 @@ test("splitting a mixed-level battalion restores each member's own stats and hea
   const barracks=m.economy.provinces.damascus.buildings.find(x=>x.type==="barracks")!;
   const up=upgradeForPlayer(m,"p1","damascus",barracks.id,1000);assert.equal(up.ok,true);if(!up.ok)return;m=up.state;
   const second=recruitUnit(m,"p1","damascus","soldier",2000);assert.equal(second.ok,true);if(!second.ok)return;m=second.state;
-  const members=Object.values(m.units);members[0].hp=10;
+  const members=Object.values(m.units);members[0].hp=10;members[0].components[0].hp=10;
   const merged=mergeUnits(m,"p1",members.map(x=>x.id),3000);assert.equal(merged.ok,true);if(!merged.ok)return;
   const battalion=Object.values(merged.state.units)[0];assert.equal(battalion.hp,35);assert.equal(battalion.maxHp,40);assert.equal(battalion.damage,11);
   const split=splitUnit(merged.state,"p1",battalion.id,4000);assert.equal(split.ok,true);if(!split.ok)return;
