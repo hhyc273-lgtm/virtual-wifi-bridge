@@ -1,11 +1,14 @@
 name: Build Android APK
 
 on:
+  push:
+    branches:
+      - generals-arabia
   workflow_dispatch:
     inputs:
       game_web_url:
-        description: "Public HTTPS URL of the deployed Cloudflare game"
-        required: true
+        description: "Public HTTPS URL of the deployed Cloudflare game (optional; defaults to production)"
+        required: false
         type: string
 
 permissions:
@@ -34,7 +37,7 @@ jobs:
 
       - name: Validate game URL
         env:
-          GAME_WEB_URL: ${{ inputs.game_web_url }}
+          GAME_WEB_URL: ${{ inputs.game_web_url || 'https://generals-arabia.mafia-game-d12.workers.dev/' }}
         run: |
           node -e "const u=new URL(process.env.GAME_WEB_URL); if(u.protocol!=='https:') process.exit(1)"
           echo "GAME_WEB_URL=$GAME_WEB_URL" >> "$GITHUB_ENV"
