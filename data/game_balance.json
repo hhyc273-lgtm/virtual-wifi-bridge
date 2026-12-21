@@ -14,7 +14,6 @@
     "hospital_limit_per_province": 1,
     "building_upgrade_uses_extra_slot": false,
     "unit_ammo_unlimited": true,
-    "periodic_unit_oil_consumption": false,
     "population_cap_defined": false,
     "day_night_cycle": false,
     "victory": "occupy_all_opponent_provinces"
