@@ -258,15 +258,24 @@ function moveUnit(state, playerId, unitId, targetProvinceId, now) {
   const moving = next.units[unitId];
   const destinationOwner = target.ownerId;
   const enemyUnits = Object.values(next.units).filter((u) => u.provinceId === targetProvinceId && u.ownerId !== playerId);
-  moving.provinceId = targetProvinceId;
-  if (destinationOwner === playerId || enemyUnits.length === 0) {
-    if (destinationOwner !== playerId) next.economy.provinces[targetProvinceId].ownerId = playerId;
-    checkWinner(next);
-    return { ok: true, state: next, message: destinationOwner === playerId ? "\u0627\u0646\u062A\u0642\u0644\u062A \u0627\u0644\u0648\u062D\u062F\u0629 \u0625\u0644\u0649 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629." : "\u062A\u0645\u062A \u0627\u0644\u0633\u064A\u0637\u0631\u0629 \u0639\u0644\u0649 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629." };
-  }
   const battle = next.battles[targetProvinceId];
-  if (battle && battle.attackerId !== playerId) return { ok: false, error: "PROVINCE_ALREADY_IN_ENEMY_BATTLE" };
-  next.battles[targetProvinceId] = battle ?? { provinceId: targetProvinceId, attackerId: playerId, defenderId: destinationOwner, startedAt: now, round: 0 };
+  if (battle) {
+    if (battle.attackerId !== playerId && battle.defenderId !== playerId) return { ok: false, error: "PROVINCE_ALREADY_IN_ENEMY_BATTLE" };
+    moving.provinceId = targetProvinceId;
+    return { ok: true, state: next, message: "\u0627\u0646\u0636\u0645\u062A \u0627\u0644\u062A\u0639\u0632\u064A\u0632\u0627\u062A \u0625\u0644\u0649 \u0627\u0644\u0645\u0639\u0631\u0643\u0629." };
+  }
+  moving.provinceId = targetProvinceId;
+  if (destinationOwner === playerId && enemyUnits.length === 0) return { ok: true, state: next, message: "\u0627\u0646\u062A\u0642\u0644\u062A \u0627\u0644\u0648\u062D\u062F\u0629 \u0625\u0644\u0649 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629." };
+  if (destinationOwner !== playerId && enemyUnits.length === 0) {
+    next.economy.provinces[targetProvinceId].ownerId = playerId;
+    checkWinner(next);
+    return { ok: true, state: next, message: "\u062A\u0645\u062A \u0627\u0644\u0633\u064A\u0637\u0631\u0629 \u0639\u0644\u0649 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629." };
+  }
+  if (destinationOwner === playerId) {
+    next.battles[targetProvinceId] = { provinceId: targetProvinceId, attackerId: enemyUnits[0].ownerId, defenderId: playerId, startedAt: now, round: 0 };
+    return { ok: true, state: next, message: "\u062F\u062E\u0644\u062A \u0627\u0644\u0648\u062D\u062F\u0629 \u0645\u062D\u0627\u0641\u0638\u0629 \u062A\u062A\u0639\u0631\u0636 \u0644\u0647\u062C\u0648\u0645\u061B \u0628\u062F\u0623\u062A \u0645\u0639\u0631\u0643\u0629 \u062F\u0641\u0627\u0639\u064A\u0629." };
+  }
+  next.battles[targetProvinceId] = { provinceId: targetProvinceId, attackerId: playerId, defenderId: destinationOwner, startedAt: now, round: 0 };
   return { ok: true, state: next, message: "\u0628\u062F\u0623\u062A \u0627\u0644\u0645\u0639\u0631\u0643\u0629\u061B \u064A\u062C\u0631\u064A \u062A\u0628\u0627\u062F\u0644 \u0627\u0644\u0636\u0631\u0628\u0627\u062A \u062A\u0644\u0642\u0627\u0626\u064A\u0627\u064B." };
 }
 function applyDamage(units, damage) {
