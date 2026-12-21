@@ -46,8 +46,9 @@ function renderGame(){
  $("provinceName").textContent=selected?.name||"اختر محافظة";
  const owner=match.players.find(x=>x.id===selected?.ownerId);
  $("provinceOwner").textContent=selected?(selected.ownerId===session.playerId?"تحت سيطرتك":"تحت سيطرة "+(owner?.name||"الخصم")):"—";
- $("buildingCount").textContent=(selected?.buildings.length||0)+" / 8";
+ $("buildingCount").textContent=selected?.intelKnown===false?"غير مكشوف":(selected?.buildings.length||0)+" / 8";
  $("buildingList").replaceChildren();
+ if(selected?.intelKnown===false){const hidden=document.createElement("p");hidden.className="muted";hidden.textContent="معلومات منشآت الخصم غير مكشوفة."; $("buildingList").append(hidden);}
  (selected?.buildings||[]).forEach(b=>{const row=document.createElement("div");row.className="building-row";const label=document.createElement("span");label.textContent=buildingNames[b.type]+" — المستوى "+b.level;row.append(label);if(selected.ownerId===session.playerId&&b.type!=="main_arms_factory"&&b.level<3){const up=document.createElement("button");up.className="tiny-button";up.textContent="ترقية";up.addEventListener("click",()=>send({type:"upgrade",provinceId:selected.id,buildingId:b.id}));row.append(up);} $("buildingList").append(row);});
  $("unitList").replaceChildren();
  const units=(match.units||[]).filter(u=>u.provinceId===selectedProvinceId);
