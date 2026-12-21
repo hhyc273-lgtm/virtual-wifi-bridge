@@ -1,96 +1,65 @@
-const $ = (id) => document.getElementById(id);
-let session = null;
-let socket = null;
-
-function feedback(message, kind = "") {
-  $("feedback").textContent = message;
-  $("feedback").className = "feedback " + kind;
+const $=id=>document.getElementById(id);
+let session=null,socket=null,match=null,provinceDefs=[],selectedProvinceId=null,selectedUnitId=null;
+const buildingNames={gold_mine:"منجم ذهب",main_arms_factory:"مصنع أسلحة رئيسي",barracks:"ثكنة",war_airfield:"مطار حربي",hospital:"مستشفى"};
+const unitNames={soldier:"جندي",fighter:"مقاتلة",helicopter:"مروحية"};
+function feedback(message,kind=""){ $("feedback").textContent=message;$("feedback").className="feedback "+kind; }
+function gameFeedback(message,kind=""){ $("gameMessage").textContent=message;$("gameMessage").className="feedback "+kind; }
+function playerName(){return $("playerName").value.trim()||"القائد";}
+async function api(path,body){const r=await fetch(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"تعذر تنفيذ الطلب.");return d;}
+function renderPlayers(players=[]){$("players").replaceChildren();players.forEach((p,i)=>{const row=document.createElement("div");row.className="player";const av=document.createElement("span");av.className="avatar";av.textContent=i+1;const name=document.createElement("b");name.textContent=p.name;const status=document.createElement("small");status.textContent=i===0?"سوريا":"العراق";row.append(av,name,status);$("players").append(row);});}
+function showRoom(data){session={...session,...data};$("lobby").classList.remove("hidden");$("roomCodeDisplay").textContent=data.code||session.code;$("roomStatus").textContent=(data.status||session.status)==="started"?"بدأت المباراة":(data.status||session.status)==="full"?"اكتمل اللاعبون":"بانتظار لاعب";renderPlayers(data.players||session.players||[]);}
+function connect(){if(!session)return;if(socket)socket.close();const scheme=location.protocol==="https:"?"wss:":"ws:";socket=new WebSocket(`${scheme}//${location.host}/api/rooms/${session.code}/ws?playerId=${encodeURIComponent(session.playerId)}&token=${encodeURIComponent(session.token)}`);
+socket.addEventListener("open",()=>{$("connectionText").textContent="متصل بالغرفة";$("connectionDot").parentElement.classList.add("online");feedback("الاتصال بالغرفة مباشر.","success");});
+socket.addEventListener("message",event=>{let m;try{m=JSON.parse(event.data);}catch{return;}if(m.type==="room_updated")showRoom({...session,...m.room});if(m.type==="match_state"){match=m.match;renderGame();}if(m.type==="command_error")gameFeedback(m.message,"error");if(m.type==="game_notice")gameFeedback(m.message,"success");});
+socket.addEventListener("close",()=>{$("connectionText").textContent="انقطع اتصال الغرفة";$("connectionDot").parentElement.classList.remove("online");});}
+function send(command){if(!socket||socket.readyState!==WebSocket.OPEN)return gameFeedback("الاتصال بالخادم غير جاهز.","error");socket.send(JSON.stringify(command));}
+function renderMap(){
+ const svg=$("warMap");svg.replaceChildren();if(!provinceDefs.length)return;
+ const ns="http://www.w3.org/2000/svg",byId=Object.fromEntries(provinceDefs.map(p=>[p.id,p]));
+ const make=(tag,attrs)=>{const e=document.createElementNS(ns,tag);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,String(v)));return e;};
+ const edgeSet=new Set();
+ provinceDefs.forEach(p=>p.neighbors.forEach(n=>{const key=[p.id,n].sort().join("|");if(edgeSet.has(key)||!byId[n])return;edgeSet.add(key);const q=byId[n];svg.append(make("line",{x1:p.x,y1:p.y,x2:q.x,y2:q.y,class:"map-edge"}));}));
+ provinceDefs.forEach(p=>{
+  const owner=match?.provinces?.find(x=>x.id===p.id)?.ownerId;
+  const mine=owner===session?.playerId;
+  const group=make("g",{class:"province-node"+(selectedProvinceId===p.id?" selected":"")});
+  group.append(make("circle",{cx:p.x,cy:p.y,r:18,class:mine?"node-own":"node-enemy"}));
+  const units=(match?.units||[]).filter(u=>u.provinceId===p.id);
+  if(units.length)group.append(make("circle",{cx:p.x+15,cy:p.y-15,r:9,class:"unit-count"}));
+  if(units.length){const t=make("text",{x:p.x+15,y:p.y-11,class:"unit-count-text"});t.textContent=String(units.length);group.append(t);}
+  const label=make("text",{x:p.x,y:p.y+34,class:"province-label"});label.textContent=p.name;group.append(label);
+  group.addEventListener("click",()=>onProvinceClick(p.id));svg.append(group);
+ });
 }
-function playerName() {
-  return $("playerName").value.trim() || "القائد";
+function onProvinceClick(id){
+ if(selectedUnitId){const unit=match?.units?.find(u=>u.id===selectedUnitId);if(unit&&unit.provinceId!==id){send({type:"move",unitId:selectedUnitId,targetProvinceId:id});selectedUnitId=null;return;}}
+ selectedProvinceId=id;selectedUnitId=null;renderGame();
 }
-async function api(path, body) {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body)
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "تعذر تنفيذ الطلب.");
-  return data;
+function renderGame(){
+ if(!match)return;$("gameView").classList.remove("hidden");
+ $("gold").textContent=Number(match.me?.gold||0).toLocaleString("en-US");
+ $("countryName").textContent=match.me?.country==="SY"?"قيادة سوريا":"قيادة العراق";
+ const p=match.provinces.find(x=>x.id===selectedProvinceId)||match.provinces.find(x=>x.ownerId===session.playerId);
+ if(p)selectedProvinceId=p.id;
+ const selected=match.provinces.find(x=>x.id===selectedProvinceId);
+ $("provinceName").textContent=selected?.name||"اختر محافظة";
+ const owner=match.players.find(x=>x.id===selected?.ownerId);
+ $("provinceOwner").textContent=selected?(selected.ownerId===session.playerId?"تحت سيطرتك":"تحت سيطرة "+(owner?.name||"الخصم")):"—";
+ $("buildingCount").textContent=(selected?.buildings.length||0)+" / 8";
+ $("buildingList").replaceChildren();
+ (selected?.buildings||[]).forEach(b=>{const row=document.createElement("div");row.className="building-row";const label=document.createElement("span");label.textContent=buildingNames[b.type]+" — المستوى "+b.level;row.append(label);if(selected.ownerId===session.playerId&&b.type!=="main_arms_factory"&&b.level<3){const up=document.createElement("button");up.className="tiny-button";up.textContent="ترقية";up.addEventListener("click",()=>send({type:"upgrade",provinceId:selected.id,buildingId:b.id}));row.append(up);} $("buildingList").append(row);});
+ $("unitList").replaceChildren();
+ const units=(match.units||[]).filter(u=>u.provinceId===selectedProvinceId);
+ if(!units.length){const empty=document.createElement("p");empty.className="muted";empty.textContent="لا توجد وحدات في هذه المحافظة."; $("unitList").append(empty);}
+ units.forEach(u=>{const row=document.createElement("button");row.className="unit-row"+(selectedUnitId===u.id?" active":"");row.textContent=(u.ownerId===session.playerId?"قواتك: ":"قوات الخصم: ")+unitNames[u.type]+" · "+u.hp+"/"+u.maxHp+" صحة";row.disabled=u.ownerId!==session.playerId;row.addEventListener("click",()=>{selectedUnitId=u.id;gameFeedback("تم اختيار الوحدة. اختر محافظة مجاورة على الخريطة للتحرك أو الهجوم.");renderGame();});$("unitList").append(row);});
+ renderMap();
+ if(match.winnerId){const winner=match.players.find(x=>x.id===match.winnerId);$("winnerBanner").textContent="انتهت المباراة — الفائز: "+(winner?.name||"");$("winnerBanner").classList.remove("hidden");}
 }
-function renderPlayers(players = []) {
-  $("players").innerHTML = "";
-  players.forEach((player, index) => {
-    const row = document.createElement("div");
-    row.className = "player";
-    const avatar = document.createElement("span");
-    avatar.className = "avatar";
-    avatar.textContent = index + 1;
-    const name = document.createElement("b");
-    name.textContent = player.name;
-    const status = document.createElement("small");
-    status.textContent = index === 0 ? "مضيف الغرفة" : "انضم حديثاً";
-    row.append(avatar, name, status);
-    $("players").append(row);
-  });
-}
-function showRoom(data) {
-  session = data;
-  $("lobby").classList.remove("hidden");
-  $("roomCodeDisplay").textContent = data.code;
-  $("roomStatus").textContent = data.status === "full" ? "اكتمل اللاعبون" : "بانتظار لاعب";
-  renderPlayers(data.players);
-}
-function connect() {
-  if (!session) return;
-  if (socket) socket.close();
-  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  socket = new WebSocket(`${scheme}//${location.host}/api/rooms/${session.code}/ws?playerId=${encodeURIComponent(session.playerId)}&token=${encodeURIComponent(session.token)}`);
-  socket.addEventListener("open", () => {
-    $("connectionText").textContent = "متصل بالغرفة";
-    $("connectionDot").parentElement.classList.add("online");
-    feedback("الاتصال بالغرفة مباشر.", "success");
-  });
-  socket.addEventListener("message", event => {
-    let message;
-    try { message = JSON.parse(event.data); } catch { return; }
-    if (message.type === "room_updated") showRoom({ ...session, ...message.room });
-  });
-  socket.addEventListener("close", () => {
-    $("connectionText").textContent = "انقطع اتصال الغرفة";
-    $("connectionDot").parentElement.classList.remove("online");
-  });
-}
-$("createRoom").addEventListener("click", async () => {
-  $("createRoom").disabled = true;
-  feedback("جارٍ إنشاء الغرفة...");
-  try {
-    const data = await api("/api/rooms", { playerName: playerName() });
-    showRoom(data);
-    connect();
-  } catch (error) { feedback(error.message, "error"); }
-  finally { $("createRoom").disabled = false; }
-});
-$("joinRoom").addEventListener("click", async () => {
-  const code = $("roomCode").value.trim().toUpperCase();
-  if (!/^[A-Z0-9]{6}$/.test(code)) return feedback("أدخل رمزاً صحيحاً من 6 خانات.", "error");
-  $("joinRoom").disabled = true;
-  feedback("جارٍ الانضمام إلى الغرفة...");
-  try {
-    const data = await api(`/api/rooms/${code}/join`, { playerName: playerName() });
-    showRoom(data);
-    connect();
-  } catch (error) { feedback(error.message, "error"); }
-  finally { $("joinRoom").disabled = false; }
-});
-$("copyCode").addEventListener("click", async () => {
-  if (!session) return;
-  try { await navigator.clipboard.writeText(session.code); $("copyCode").textContent = "تم النسخ"; }
-  catch { feedback("تعذر النسخ تلقائياً؛ انسخ الرمز يدوياً.", "error"); }
-});
-$("roomCode").addEventListener("input", event => { event.target.value = event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6); });
-fetch("/api/health").then(r => r.json()).then(data => {
-  $("connectionText").textContent = data.ok ? "الخدمة جاهزة" : "الخدمة غير متاحة";
-  $("connectionDot").parentElement.classList.toggle("online", !!data.ok);
-}).catch(() => { $("connectionText").textContent = "غير متصل بالخادم"; });
+$("createRoom").addEventListener("click",async()=>{$("createRoom").disabled=true;feedback("جارٍ إنشاء الغرفة...");try{const d=await api("/api/rooms",{playerName:playerName()});session=d;showRoom(d);connect();}catch(e){feedback(e.message,"error");}finally{$("createRoom").disabled=false;}});
+$("joinRoom").addEventListener("click",async()=>{const code=$("roomCode").value.trim().toUpperCase();if(!/^[A-Z0-9]{6}$/.test(code))return feedback("أدخل رمزاً صحيحاً من 6 خانات.","error");$("joinRoom").disabled=true;feedback("جارٍ الانضمام...");try{const d=await api(`/api/rooms/${code}/join`,{playerName:playerName()});session=d;showRoom(d);connect();}catch(e){feedback(e.message,"error");}finally{$("joinRoom").disabled=false;}});
+$("copyCode").addEventListener("click",async()=>{if(!session)return;try{await navigator.clipboard.writeText(session.code);$("copyCode").textContent="تم النسخ";}catch{feedback("انسخ الرمز يدوياً.","error");}});
+$("roomCode").addEventListener("input",e=>e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6));
+$("buildButton").addEventListener("click",()=>{if(!selectedProvinceId)return gameFeedback("اختر محافظة أولاً.","error");send({type:"build",provinceId:selectedProvinceId,buildingType:$("buildingType").value});});
+$("recruitButton").addEventListener("click",()=>{if(!selectedProvinceId)return gameFeedback("اختر محافظة أولاً.","error");const v=$("unitType").value;send({type:"recruit",provinceId:selectedProvinceId,unitType:v,level:v==="helicopter"?1:undefined});});
+fetch("/api/map").then(r=>r.json()).then(d=>{provinceDefs=d.provinces||[];renderMap();}).catch(()=>{});
+fetch("/api/health").then(r=>r.json()).then(d=>{$("connectionText").textContent=d.ok?"الخدمة جاهزة":"الخدمة غير متاحة";$("connectionDot").parentElement.classList.toggle("online",!!d.ok);}).catch(()=>{$("connectionText").textContent="غير متصل بالخادم";});
