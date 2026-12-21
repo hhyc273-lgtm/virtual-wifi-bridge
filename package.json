@@ -8,7 +8,9 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "android:sync": "cap sync android",
-    "test": "tsx --test src/game/*.test.ts"
+    "test": "tsx --test src/game/*.test.ts",
+    "prebuild:worker": "node scripts/embed-assets.mjs",
+    "build:worker": "esbuild src/index.ts --bundle --format=esm --target=es2022 --external:cloudflare:workers --outfile=dist/worker.js"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
@@ -16,7 +18,8 @@
     "wrangler": "^4.52.0",
     "@capacitor/cli": "^7.4.3",
     "tsx": "^4.20.6",
-    "@types/node": "^22.19.0"
+    "@types/node": "^22.19.0",
+    "esbuild": "^0.25.12"
   },
   "dependencies": {
     "@capacitor/core": "^7.4.3",
