@@ -75,8 +75,8 @@ export function recruitUnit(state:MatchState,playerId:string,provinceId:string,t
 }
 export function mergeUnits(state:MatchState,playerId:string,unitIds:string[],now:number):GameActionResult {
   if(unitIds.length<2||new Set(unitIds).size!==unitIds.length)return {ok:false,error:"SELECT_AT_LEAST_TWO_UNITS"};
-  const selected=unitIds.map(id=>state.units[id]);
-  if(selected.some(u=>!u))return {ok:false,error:"UNIT_NOT_FOUND"};
+  const selected:MilitaryUnit[]=[];
+  for(const id of unitIds){const unit=state.units[id];if(!unit)return {ok:false,error:"UNIT_NOT_FOUND"};selected.push(unit);}
   const first=selected[0];
   if(selected.some(u=>u.ownerId!==playerId))return {ok:false,error:"NOT_UNIT_OWNER"};
   if(selected.some(u=>u.type!==first.type||u.provinceId!==first.provinceId))return {ok:false,error:"UNITS_MUST_MATCH_TYPE_AND_PROVINCE"};
