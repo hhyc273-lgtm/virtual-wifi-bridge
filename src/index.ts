@@ -31,7 +31,7 @@ export default {
       const playerName = String(body.playerName || "القائد").trim().slice(0, 20);
       if (!playerName) return json({ error: "أدخل اسم القائد." }, 400);
       const code = roomCode();
-      const stub = env.ROOMS.get(env.ROOMS.idFromName(code));
+      const stub = env.ROOMS.getByName(code);
       const response = await stub.fetch("https://room.internal/init", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -45,7 +45,7 @@ export default {
       const body = await request.json().catch(() => ({})) as { playerName?: string };
       const playerName = String(body.playerName || "القائد").trim().slice(0, 20);
       if (!playerName) return json({ error: "أدخل اسم القائد." }, 400);
-      const stub = env.ROOMS.get(env.ROOMS.idFromName(joinMatch[1]));
+      const stub = env.ROOMS.getByName(joinMatch[1]);
       return stub.fetch("https://room.internal/join", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -55,7 +55,7 @@ export default {
 
     const wsMatch = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{6})\/ws$/);
     if (wsMatch) {
-      const stub = env.ROOMS.get(env.ROOMS.idFromName(wsMatch[1]));
+      const stub = env.ROOMS.getByName(wsMatch[1]);
       return stub.fetch(new Request("https://room.internal/ws" + url.search, request));
     }
 
