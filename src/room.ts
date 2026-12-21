@@ -72,43 +72,43 @@ export class Room extends DurableObject<RoomEnv> {
     if(data.type==="ping"){socket.send(JSON.stringify({type:"pong",at:Date.now()}));return;}
     const playerId=this.ctx.getTags(socket)[0];
     if(!playerId)return;
-    const room=await this.ctx.storage.get<RoomData>("room");
-    if(!room||room.status!=="started")return this.sendError(socket,"المباراة لم تبدأ بعد.");
-    let match=await this.ctx.storage.get<MatchState>("match");
-    if(!match)return this.sendError(socket,"بيانات المباراة غير متاحة.");
-    if(match.winnerId)return this.sendError(socket,"انتهت المباراة بالفعل.");
+    if(data.type==="build"&&(!data.provinceId||!data.buildingType))return this.sendError(socket,"بيانات البناء ناقصة.");
+    if(data.type==="upgrade"&&(!data.provinceId||!data.buildingId))return this.sendError(socket,"بيانات الترقية ناقصة.");
+    if(data.type==="recruit"&&(!data.provinceId||!data.unitType))return this.sendError(socket,"بيانات التجنيد ناقصة.");
+    if(data.type==="move"&&(!data.unitId||!data.targetProvinceId))return this.sendError(socket,"بيانات الحركة ناقصة.");
+    if(data.type==="merge"&&!data.unitIds)return this.sendError(socket,"حدد الوحدات المراد دمجها.");
+    if(data.type==="split"&&!data.unitId)return this.sendError(socket,"حدد الكتيبة المراد تقسيمها.");
     const now=Date.now();
-    const result=processGameTick(match,now);
-    if(!result.ok)return this.sendError(socket,"تعذر تحديث وقت المباراة.");
-    match=result.state;
-    let action;
-    switch(data.type){
-      case "build":
-        if(!data.provinceId||!data.buildingType)return this.sendError(socket,"بيانات البناء ناقصة.");
-        action=buildForPlayer(match,playerId,data.provinceId,data.buildingType,now);break;
-      case "upgrade":
-        if(!data.provinceId||!data.buildingId)return this.sendError(socket,"بيانات الترقية ناقصة.");
-        action=upgradeForPlayer(match,playerId,data.provinceId,data.buildingId,now);break;
-      case "recruit":
-        if(!data.provinceId||!data.unitType)return this.sendError(socket,"بيانات التجنيد ناقصة.");
-        action=recruitUnit(match,playerId,data.provinceId,data.unitType,now,data.level);break;
-      case "move":
-        if(!data.unitId||!data.targetProvinceId)return this.sendError(socket,"بيانات الحركة ناقصة.");
-        action=moveUnit(match,playerId,data.unitId,data.targetProvinceId,now);break;
-      case "merge":
-        if(!data.unitIds)return this.sendError(socket,"حدد الوحدات المراد دمجها.");
-        action=mergeUnits(match,playerId,data.unitIds,now);break;
-      case "split":
-        if(!data.unitId)return this.sendError(socket,"حدد الكتيبة المراد تقسيمها.");
-        action=splitUnit(match,playerId,data.unitId,now);break;
-      default:return this.sendError(socket,"الأمر غير معروف.");
-    }
-    if(!action.ok){await this.ctx.storage.put("match",match);return this.sendError(socket,this.errorText(action.error));}
-    match=action.state;
-    await this.ctx.storage.put("match",match);
+    const outcome=await this.ctx.storage.transaction(async txn=>{
+      const room=await txn.get<RoomData>("room");
+      if(!room||room.status!=="started")return {error:"المباراة لم تبدأ بعد."};
+      let match=await txn.get<MatchState>("match");
+      if(!match)return {error:"بيانات المباراة غير متاحة."};
+      if(match.winnerId)return {error:"انتهت المباراة بالفعل."};
+      const tick=processGameTick(match,now);
+      if(!tick.ok)return {error:"تعذر تحديث وقت المباراة."};
+      match=tick.state;
+      if(match.winnerId){await txn.put("match",match);return {error:"انتهت المباراة بالفعل."};}
+      let action;
+      switch(data.type){
+        case "build": action=buildForPlayer(match,playerId,data.provinceId!,data.buildingType!,now);break;
+        case "upgrade": action=upgradeForPlayer(match,playerId,data.provinceId!,data.buildingId!,now);break;
+        case "recruit": action=recruitUnit(match,playerId,data.provinceId!,data.unitType!,now,data.level);break;
+        case "move": action=moveUnit(match,playerId,data.unitId!,data.targetProvinceId!,now);break;
+        case "merge": action=mergeUnits(match,playerId,data.unitIds!,now);break;
+        case "split": action=splitUnit(match,playerId,data.unitId!,now);break;
+        default: await txn.put("match",match);return {error:"الأمر غير معروف."};
+      }
+      if(!action.ok){await txn.put("match",match);return {error:this.errorText(action.error)};}
+      match=action.state;
+      await txn.put("match",match);
+      return {match,message:action.message};
+    });
+    if(outcome.error){this.sendError(socket,outcome.error);return;}
+    if(!outcome.match)return;
     await this.ctx.storage.setAlarm(Date.now()+1000);
-    this.broadcastMatch(match);
-    if(action.message)this.broadcast({type:"game_notice",message:action.message});
+    this.broadcastMatch(outcome.match);
+    if(outcome.message)this.broadcast({type:"game_notice",message:outcome.message});
   }
 
   async alarm():Promise<void>{
