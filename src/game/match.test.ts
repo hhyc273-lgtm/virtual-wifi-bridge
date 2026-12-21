@@ -26,8 +26,8 @@ test("attacking an occupied adjacent governorate starts timed combat and capture
   const b2=buildForPlayer(m,"p2","anbar","barracks",0);assert.equal(b2.ok,true);if(!b2.ok)return;m=b2.state;
   for(let i=0;i<2;i++){const r=recruitUnit(m,"p1","deir_ezzor","soldier",0);assert.equal(r.ok,true);if(r.ok)m=r.state;}
   const d=recruitUnit(m,"p2","anbar","soldier",0);assert.equal(d.ok,true);if(!d.ok)return;m=d.state;
-  const unit=Object.values(m.units).find(u=>u.ownerId==="p1")!;
-  const move=moveUnit(m,"p1",unit.id,"anbar",1000);assert.equal(move.ok,true);if(!move.ok)return;m=move.state;
+  const units=Object.values(m.units).filter(u=>u.ownerId==="p1");
+  for(const unit of units){const move=moveUnit(m,"p1",unit.id,"anbar",1000);assert.equal(move.ok,true);if(move.ok)m=move.state;}
   assert.ok(m.battles.anbar);
   for(const t of [6000,11000,16000]){const tick=processGameTick(m,t);assert.equal(tick.ok,true);if(tick.ok)m=tick.state;}
   assert.equal(m.economy.provinces.anbar.ownerId,"p1");
