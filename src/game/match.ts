@@ -116,15 +116,24 @@ export function moveUnit(state:MatchState,playerId:string,unitId:string,targetPr
   if(unit.type!=="soldier" && !target.buildings.some(b=>b.type==="war_airfield")) return {ok:false,error:"AIRCRAFT_REQUIRES_DESTINATION_AIRFIELD"};
   const next=clone(state); const moving=next.units[unitId]; const destinationOwner=target.ownerId;
   const enemyUnits=Object.values(next.units).filter(u=>u.provinceId===targetProvinceId && u.ownerId!==playerId);
-  moving.provinceId=targetProvinceId;
-  if(destinationOwner===playerId || enemyUnits.length===0) {
-    if(destinationOwner!==playerId) next.economy.provinces[targetProvinceId].ownerId=playerId;
-    checkWinner(next);
-    return {ok:true,state:next,message:destinationOwner===playerId?"انتقلت الوحدة إلى المحافظة.":"تمت السيطرة على المحافظة."};
-  }
   const battle=next.battles[targetProvinceId];
-  if(battle && battle.attackerId!==playerId) return {ok:false,error:"PROVINCE_ALREADY_IN_ENEMY_BATTLE"};
-  next.battles[targetProvinceId]=battle??{provinceId:targetProvinceId,attackerId:playerId,defenderId:destinationOwner,startedAt:now,round:0};
+  if(battle){
+    if(battle.attackerId!==playerId&&battle.defenderId!==playerId)return {ok:false,error:"PROVINCE_ALREADY_IN_ENEMY_BATTLE"};
+    moving.provinceId=targetProvinceId;
+    return {ok:true,state:next,message:"انضمت التعزيزات إلى المعركة."};
+  }
+  moving.provinceId=targetProvinceId;
+  if(destinationOwner===playerId&&enemyUnits.length===0)return {ok:true,state:next,message:"انتقلت الوحدة إلى المحافظة."};
+  if(destinationOwner!==playerId&&enemyUnits.length===0){
+    next.economy.provinces[targetProvinceId].ownerId=playerId;
+    checkWinner(next);
+    return {ok:true,state:next,message:"تمت السيطرة على المحافظة."};
+  }
+  if(destinationOwner===playerId){
+    next.battles[targetProvinceId]={provinceId:targetProvinceId,attackerId:enemyUnits[0].ownerId,defenderId:playerId,startedAt:now,round:0};
+    return {ok:true,state:next,message:"دخلت الوحدة محافظة تتعرض لهجوم؛ بدأت معركة دفاعية."};
+  }
+  next.battles[targetProvinceId]={provinceId:targetProvinceId,attackerId:playerId,defenderId:destinationOwner,startedAt:now,round:0};
   return {ok:true,state:next,message:"بدأت المعركة؛ يجري تبادل الضربات تلقائياً."};
 }
 function applyDamage(units:MilitaryUnit[],damage:number):MilitaryUnit[] {
