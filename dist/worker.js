@@ -188,6 +188,7 @@ function upgradeForPlayer(state, playerId, provinceId, buildingId, now) {
   return { ok: true, state: next };
 }
 function recruitUnit(state, playerId, provinceId, type, now, requestedLevel) {
+  if (!["soldier", "fighter", "helicopter"].includes(type)) return { ok: false, error: "UNKNOWN_UNIT_TYPE" };
   const province = state.economy.provinces[provinceId];
   if (!province) return { ok: false, error: "PROVINCE_NOT_FOUND" };
   if (province.ownerId !== playerId) return { ok: false, error: "NOT_PROVINCE_OWNER" };
@@ -211,6 +212,7 @@ function recruitUnit(state, playerId, provinceId, type, now, requestedLevel) {
 }
 function mergeUnits(state, playerId, unitIds, now) {
   if (unitIds.length < 2 || new Set(unitIds).size !== unitIds.length) return { ok: false, error: "SELECT_AT_LEAST_TWO_UNITS" };
+  if (unitIds.length > 100) return { ok: false, error: "TOO_MANY_UNITS_TO_MERGE" };
   const selected = [];
   for (const id of unitIds) {
     const unit = state.units[id];
@@ -515,6 +517,8 @@ var Room = class extends DurableObject {
       MAX_LEVEL_REACHED: "\u0648\u0635\u0644 \u0627\u0644\u0645\u0628\u0646\u0649 \u0625\u0644\u0649 \u0627\u0644\u0645\u0633\u062A\u0648\u0649 \u0627\u0644\u0623\u0642\u0635\u0649.",
       BUILDING_NOT_UPGRADEABLE: "\u0647\u0630\u0627 \u0627\u0644\u0645\u0628\u0646\u0649 \u063A\u064A\u0631 \u0642\u0627\u0628\u0644 \u0644\u0644\u062A\u0631\u0642\u064A\u0629.",
       INVALID_TIME: "\u062A\u0648\u0642\u064A\u062A \u0627\u0644\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.",
+      UNKNOWN_UNIT_TYPE: "\u0646\u0648\u0639 \u0627\u0644\u0648\u062D\u062F\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641.",
+      TOO_MANY_UNITS_TO_MERGE: "\u0639\u062F\u062F \u0627\u0644\u0648\u062D\u062F\u0627\u062A \u0627\u0644\u0645\u062D\u062F\u062F \u0643\u0628\u064A\u0631 \u062C\u062F\u0627\u064B \u0644\u0644\u062F\u0645\u062C \u062F\u0641\u0639\u0629 \u0648\u0627\u062D\u062F\u0629.",
       NEED_BARRACKS: "\u062A\u062D\u062A\u0627\u062C \u0625\u0644\u0649 \u062B\u0643\u0646\u0629 \u0644\u062A\u062C\u0646\u064A\u062F \u0627\u0644\u062C\u0646\u0648\u062F.",
       NEED_AIRFIELD: "\u062A\u062D\u062A\u0627\u062C \u0625\u0644\u0649 \u0645\u0637\u0627\u0631 \u062D\u0631\u0628\u064A.",
       HELICOPTER_REQUIRES_AIRFIELD_LEVEL_3: "\u0627\u0644\u0645\u0631\u0648\u062D\u064A\u0629 \u062A\u062A\u0637\u0644\u0628 \u0645\u0637\u0627\u0631\u0627\u064B \u062D\u0631\u0628\u064A\u0627\u064B \u0628\u0627\u0644\u0645\u0633\u062A\u0648\u0649 \u0627\u0644\u062B\u0627\u0644\u062B.",
