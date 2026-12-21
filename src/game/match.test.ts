@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMatch, buildForPlayer, recruitUnit, moveUnit, processGameTick, mergeUnits, splitUnit } from "./match";
+import { createMatch, buildForPlayer, recruitUnit, moveUnit, processGameTick, mergeUnits, splitUnit, publicMatch } from "./match";
 
 function wealthy(state:any,playerId:string,gold:number){
   return {...state,economy:{...state.economy,players:{...state.economy.players,[playerId]:{...state.economy.players[playerId],gold}}}};
@@ -56,4 +56,18 @@ test("same-type battalions merge and split without losing total strength",()=>{
   assert.equal(Object.keys(split.state.units).length,2);
   assert.equal(Object.values(split.state.units).reduce((n,u)=>n+u.maxHp,0),30);
   assert.equal(Object.values(split.state.units).reduce((n,u)=>n+u.damage,0),6);
+});
+
+test("enemy units and buildings remain hidden until a battle reveals contact",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
+  m=wealthy(m,"p2",5000);
+  const built=buildForPlayer(m,"p2","anbar","barracks",0);assert.equal(built.ok,true);if(!built.ok)return;m=built.state;
+  m.units.enemy={id:"enemy",ownerId:"p2",provinceId:"anbar",type:"soldier",level:1,count:1,hp:15,maxHp:15,damage:3,createdAt:0};
+  let view=publicMatch(m,"p1");
+  assert.equal(view.units.length,0);
+  assert.equal(view.provinces.find(p=>p.id==="anbar")?.intelKnown,false);
+  assert.equal(view.provinces.find(p=>p.id==="anbar")?.buildings.length,0);
+  m.battles.anbar={provinceId:"anbar",attackerId:"p1",defenderId:"p2",startedAt:0,round:0};
+  view=publicMatch(m,"p1");
+  assert.equal(view.units.length,1);
 });
