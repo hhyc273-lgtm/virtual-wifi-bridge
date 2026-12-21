@@ -22,7 +22,7 @@
 - GitHub لإدارة المصدر والإصدارات.
 - Cloudflare Workers لواجهة API.
 - Cloudflare Durable Objects لحالة الغرف والمزامنة والقتال.
-- Workers Static Assets لواجهة الويب.
+- ملفات HTML/CSS/JS مضمنة داخل حزمة Worker عبر سكربت البناء.
 - لا يستخدم المشروع Godot أو أي محرك ألعاب خارجي.
 
 ## الروابط
