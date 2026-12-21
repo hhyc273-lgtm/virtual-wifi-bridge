@@ -23,7 +23,7 @@ export const PROVINCES: ProvinceDefinition[] = [
   {id:"dohuk",name:"دهوك",country:"IQ",x:790,y:65,neighbors:["nineveh","erbil"]},
   {id:"erbil",name:"أربيل",country:"IQ",x:845,y:120,neighbors:["dohuk","nineveh","kirkuk","sulaymaniyah"]},
   {id:"sulaymaniyah",name:"السليمانية",country:"IQ",x:930,y:165,neighbors:["erbil","kirkuk","diyala"]},
-  {id:"kirkuk",name:"كركوك",country:"IQ",x:835,y:205,neighbors:["nineveh","erbil","sulaymaniyah","salah_ad_din"]},
+  {id:"kirkuk",name:"كركوك",country:"IQ",x:835,y:205,neighbors:["nineveh","erbil","sulaymaniyah","salah_ad_din","diyala"]},
   {id:"salah_ad_din",name:"صلاح الدين",country:"IQ",x:760,y:275,neighbors:["nineveh","kirkuk","anbar","baghdad","diyala"]},
   {id:"diyala",name:"ديالى",country:"IQ",x:900,y:300,neighbors:["sulaymaniyah","kirkuk","salah_ad_din","baghdad","wasit"]},
   {id:"baghdad",name:"بغداد",country:"IQ",x:820,y:365,neighbors:["anbar","salah_ad_din","diyala","wasit","babylon"]},
