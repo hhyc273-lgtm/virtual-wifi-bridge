@@ -26,6 +26,9 @@ export default {
     if (url.pathname === "/api/health") {
       return json({ ok: true, game: "Generals Arabia", service: "cloudflare-worker", status: "playable-alpha" });
     }
+    if (url.pathname === "/api/map" && request.method === "GET") {
+      return json({ provinces: PROVINCES });
+    }
 
     if (url.pathname === "/api/rooms" && request.method === "POST") {
       const body = await request.json().catch(() => ({})) as { playerName?: string };
