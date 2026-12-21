@@ -51,6 +51,7 @@ export function upgradeForPlayer(state:MatchState,playerId:string,provinceId:str
   const next=clone(state); next.economy=r.state; return {ok:true,state:next};
 }
 export function recruitUnit(state:MatchState,playerId:string,provinceId:string,type:UnitType,now:number,requestedLevel?:number):GameActionResult {
+  if(!["soldier","fighter","helicopter"].includes(type))return {ok:false,error:"UNKNOWN_UNIT_TYPE"};
   const province=state.economy.provinces[provinceId];
   if(!province) return {ok:false,error:"PROVINCE_NOT_FOUND"};
   if(province.ownerId!==playerId) return {ok:false,error:"NOT_PROVINCE_OWNER"};
@@ -74,6 +75,7 @@ export function recruitUnit(state:MatchState,playerId:string,provinceId:string,t
 }
 export function mergeUnits(state:MatchState,playerId:string,unitIds:string[],now:number):GameActionResult {
   if(unitIds.length<2||new Set(unitIds).size!==unitIds.length)return {ok:false,error:"SELECT_AT_LEAST_TWO_UNITS"};
+  if(unitIds.length>100)return {ok:false,error:"TOO_MANY_UNITS_TO_MERGE"};
   const selected:MilitaryUnit[]=[];
   for(const id of unitIds){const unit=state.units[id];if(!unit)return {ok:false,error:"UNIT_NOT_FOUND"};selected.push(unit);}
   const first=selected[0];
