@@ -1,0 +1,21 @@
+{
+  "name": "Generals Arabia",
+  "short_name": "Generals",
+  "description": "لعبة استراتيجية حربية مباشرة",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#101a16",
+  "theme_color": "#101a16",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
