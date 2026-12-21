@@ -1,3 +1,7 @@
+import { DurableObject } from "cloudflare:workers";
+
+interface RoomEnv {}
+
 interface Player {
   id: string;
   name: string;
@@ -12,11 +16,9 @@ interface RoomData {
   createdAt: number;
 }
 
-export class Room {
-  private state: DurableObjectState;
-
-  constructor(state: DurableObjectState) {
-    this.state = state;
+export class Room extends DurableObject<RoomEnv> {
+  constructor(ctx: DurableObjectState, env: RoomEnv) {
+    super(ctx, env);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -28,7 +30,7 @@ export class Room {
   }
 
   private async initialize(request: Request): Promise<Response> {
-    const existing = await this.state.storage.get<RoomData>("room");
+    const existing = await this.ctx.storage.get<RoomData>("room");
     if (existing) return Response.json({ error: "الغرفة موجودة مسبقاً." }, { status: 409 });
     const body = await request.json() as { code: string; playerName: string };
     const host: Player = {
@@ -38,12 +40,18 @@ export class Room {
       joinedAt: Date.now()
     };
     const room: RoomData = { code: body.code, status: "waiting", players: [host], createdAt: Date.now() };
-    await this.state.storage.put("room", room);
-    return Response.json({ code: room.code, playerId: host.id, token: host.token, players: room.players.map(({id,name}) => ({id,name})), status: room.status });
+    await this.ctx.storage.put("room", room);
+    return Response.json({
+      code: room.code,
+      playerId: host.id,
+      token: host.token,
+      players: room.players.map(({ id, name }) => ({ id, name })),
+      status: room.status
+    });
   }
 
   private async join(request: Request): Promise<Response> {
-    const room = await this.state.storage.get<RoomData>("room");
+    const room = await this.ctx.storage.get<RoomData>("room");
     if (!room) return Response.json({ error: "الغرفة غير موجودة." }, { status: 404 });
     if (room.players.length >= 2) return Response.json({ error: "الغرفة مكتملة." }, { status: 409 });
     const body = await request.json() as { playerName: string };
@@ -55,14 +63,22 @@ export class Room {
     };
     room.players.push(player);
     room.status = "full";
-    await this.state.storage.put("room", room);
+    await this.ctx.storage.put("room", room);
     this.broadcast({ type: "room_updated", room: this.publicRoom(room) });
-    return Response.json({ code: room.code, playerId: player.id, token: player.token, players: room.players.map(({id,name}) => ({id,name})), status: room.status });
+    return Response.json({
+      code: room.code,
+      playerId: player.id,
+      token: player.token,
+      players: room.players.map(({ id, name }) => ({ id, name })),
+      status: room.status
+    });
   }
 
   private async connect(request: Request, url: URL): Promise<Response> {
-    if (request.headers.get("Upgrade") !== "websocket") return new Response("WebSocket required", { status: 426 });
-    const room = await this.state.storage.get<RoomData>("room");
+    if (request.headers.get("Upgrade") !== "websocket") {
+      return new Response("WebSocket required", { status: 426 });
+    }
+    const room = await this.ctx.storage.get<RoomData>("room");
     if (!room) return Response.json({ error: "الغرفة غير موجودة." }, { status: 404 });
     const playerId = url.searchParams.get("playerId");
     const token = url.searchParams.get("token");
@@ -72,7 +88,7 @@ export class Room {
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
-    this.state.acceptWebSocket(server, [player.id]);
+    this.ctx.acceptWebSocket(server, [player.id]);
     server.send(JSON.stringify({ type: "room_updated", room: this.publicRoom(room) }));
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -85,17 +101,28 @@ export class Room {
     // Game commands will be added only after their rules and validation are specified.
   }
 
-  webSocketClose(socket: WebSocket): void {
-    try { socket.close(); } catch { /* already closed */ }
+  webSocketClose(socket: WebSocket, code: number, reason: string): void {
+    try {
+      if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) {
+        socket.close(code, reason);
+      } else {
+        socket.close();
+      }
+    } catch { /* already closed */ }
   }
 
   private publicRoom(room: RoomData) {
-    return { code: room.code, status: room.status, players: room.players.map(({id,name}) => ({id,name})), createdAt: room.createdAt };
+    return {
+      code: room.code,
+      status: room.status,
+      players: room.players.map(({ id, name }) => ({ id, name })),
+      createdAt: room.createdAt
+    };
   }
 
   private broadcast(message: unknown) {
     const payload = JSON.stringify(message);
-    for (const socket of this.state.getWebSockets()) {
+    for (const socket of this.ctx.getWebSockets()) {
       try { socket.send(payload); } catch { /* stale connection */ }
     }
   }
