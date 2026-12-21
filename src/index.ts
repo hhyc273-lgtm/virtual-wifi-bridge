@@ -1,7 +1,8 @@
 import { Room } from "./room";
 import { PROVINCES } from "./game/map";
 import { EMBEDDED_ASSETS } from "./embedded-assets";
-// Static UI files are embedded into the Worker bundle for one-step deployment.\n// Bundle output is generated in CI before Cloudflare upload.
+// Static UI files are embedded into the Worker bundle for one-step deployment.
+// Bundle output is generated in CI before Cloudflare upload.
 
 export { Room };
 
