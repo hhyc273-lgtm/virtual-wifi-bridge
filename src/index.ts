@@ -1,4 +1,5 @@
 import { Room } from "./room";
+import { PROVINCES } from "./game/map";
 
 export { Room };
 
@@ -23,7 +24,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/api/health") {
-      return json({ ok: true, game: "Generals Arabia", service: "cloudflare-worker", status: "foundation" });
+      return json({ ok: true, game: "Generals Arabia", service: "cloudflare-worker", status: "playable-alpha" });
     }
 
     if (url.pathname === "/api/rooms" && request.method === "POST") {
