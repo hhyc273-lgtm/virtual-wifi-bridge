@@ -74,15 +74,15 @@ func _init_world() -> void:
 	for p in PROVINCES:
 		var owner := "player" if p.country == "سوريا" else "enemy"
 		provinces[p.id] = {"id":p.id,"name":p.name,"country":p.country,"owner":owner,"neighbors":p.neighbors,"buildings":[],"units":[],"battle":false}
-	provinces["damascus"].units.append(_new_unit(1))
-	provinces["homs"].units.append(_new_unit(1))
-	provinces["baghdad"].units.append(_new_unit(1))
-	provinces["mosul"].units.append(_new_unit(1))
+	provinces["damascus"].units.append(_new_unit(1,"player"))
+	provinces["homs"].units.append(_new_unit(1,"player"))
+	provinces["baghdad"].units.append(_new_unit(1,"enemy"))
+	provinces["mosul"].units.append(_new_unit(1,"enemy"))
 
-func _new_unit(level: int) -> Dictionary:
+func _new_unit(level: int, side: String="player") -> Dictionary:
 	var hp := [15,25,35][clampi(level-1,0,2)]
 	var dmg := [3,8,15][clampi(level-1,0,2)]
-	return {"type":"soldier","level":level,"health":float(hp),"max_health":float(hp),"damage":dmg}
+	return {"type":"soldier","level":level,"owner":side,"health":float(hp),"max_health":float(hp),"damage":dmg}
 
 func _build_ui() -> void:
 	var root := VBoxContainer.new()
@@ -269,28 +269,33 @@ func _recruit() -> void:
 	var cost:=costs[level-1]
 	if resources.gold<cost: return
 	resources.gold-=cost
-	d.units.append(_new_unit(level))
+	d.units.append(_new_unit(level,"player"))
 	_set_status("تم تدريب جندي مستوى %d في %s." % [level,d.name])
 	_refresh()
 
 func _attack_selected() -> void:
 	var target: Dictionary=provinces[selected_id]
+	if target.owner=="player" or target.battle:
+		_set_status("لا يمكن مهاجمة محافظة تملكها أو تدور فيها معركة بالفعل.")
+		return
 	var source_id: String=""
 	for p in PROVINCES:
-		if provinces[p.id].owner=="player" and provinces[p.id].units.size()>0 and selected_id in provinces[p.id].neighbors:
+		var candidate: Dictionary=provinces[p.id]
+		if candidate.owner=="player" and not candidate.units.is_empty() and selected_id in candidate.neighbors:
 			source_id=p.id
 			break
 	if source_id=="":
 		_set_status("لا توجد قوات في محافظة صديقة مجاورة للهجوم.")
 		return
 	var attackers: Array=provinces[source_id].units
-	if attackers.is_empty(): return
-	target.battle=true
-	target.units.append_array(attackers.duplicate(true))
+	var attacking_units: Array=[]
+	for unit in attackers:
+		if unit.owner=="player": attacking_units.append(unit)
+	if attacking_units.is_empty(): return
+	target.units.append_array(attacking_units.duplicate(true))
 	provinces[source_id].units.clear()
-	target.owner="player"
-	target.battle=false
-	_set_status("دخلت قواتك %s. هذا نموذج أولي للقتال؛ المحافظة أصبحت تحت سيطرتك عند خلوها من المدافعين." % target.name)
+	target.battle=true
+	_set_status("بدأت المعركة في %s. تتبادل القوات الضرر تلقائياً كل ثانية." % target.name)
 	_refresh()
 
 func _set_move_origin() -> void:
@@ -353,7 +358,60 @@ func unit_max_heal(units: Array, rate: float) -> float:
 	return total
 
 func _resolve_battles() -> void:
-	pass
+	var changed := false
+	for id in provinces:
+		var d: Dictionary=provinces[id]
+		if not d.battle: continue
+		var player_units: Array=[]
+		var enemy_units: Array=[]
+		for unit in d.units:
+			if unit.owner=="player": player_units.append(unit)
+			else: enemy_units.append(unit)
+		if player_units.is_empty() or enemy_units.is_empty():
+			d.battle=false
+			if player_units.is_empty():
+				d.owner="enemy"
+				d.units=enemy_units
+				_set_status("خسرت قواتك معركة %s." % d.name)
+			else:
+				d.owner="player"
+				d.units=player_units
+				_set_status("انتصرت قواتك واحتلت %s!" % d.name)
+			changed=true
+			continue
+		var player_damage:=0
+		var enemy_damage:=0
+		for unit in player_units: player_damage+=int(unit.damage)
+		for unit in enemy_units: enemy_damage+=int(unit.damage)
+		_apply_damage(enemy_units,player_damage)
+		_apply_damage(player_units,enemy_damage)
+		d.units=player_units+enemy_units
+		changed=true
+	if changed: _refresh()
+	_check_victory()
+
+func _apply_damage(units: Array, damage: int) -> void:
+	var remaining:=damage
+	for unit in units:
+		if remaining<=0: break
+		var dealt:=minf(float(remaining),unit.health)
+		unit.health-=dealt
+		remaining-=int(dealt)
+	for i in range(units.size()-1,-1,-1):
+		if units[i].health<=0: units.remove_at(i)
+
+func _check_victory() -> void:
+	var enemy_count:=0
+	var player_count:=0
+	for id in provinces:
+		if provinces[id].owner=="enemy": enemy_count+=1
+		elif provinces[id].owner=="player": player_count+=1
+	if enemy_count==0:
+		game_over=true
+		_set_status("انتصرت! سيطرت على جميع محافظات الخصم.")
+	elif player_count==0:
+		game_over=true
+		_set_status("انتهت المباراة: لم تعد تملك أي محافظة.")
 
 func _has_building(d: Dictionary,id: String) -> bool:
 	for b in d.buildings:
