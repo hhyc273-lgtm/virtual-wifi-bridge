@@ -4,7 +4,7 @@ import { PROVINCES, PROVINCE_BY_ID, CAPITAL_PROVINCE, type Country } from "./map
 export type UnitType = "soldier" | "fighter" | "helicopter";
 export interface MilitaryUnit {
   id: string; ownerId: string; provinceId: string; type: UnitType;
-  level: 1 | 2 | 3; hp: number; maxHp: number; damage: number; createdAt: number;
+  level: 1 | 2 | 3; count:number; hp: number; maxHp: number; damage: number; createdAt: number;
 }
 export interface Battle {
   provinceId: string; attackerId: string; defenderId: string;
@@ -70,8 +70,38 @@ export function recruitUnit(state:MatchState,playerId:string,provinceId:string,t
   economy.players[playerId].gold-=stats.cost;
   const next=clone(state); next.economy=economy;
   const id=crypto.randomUUID();
-  next.units[id]={id,ownerId:playerId,provinceId,type,level:level as 1|2|3,hp:stats.hp,maxHp:stats.hp,damage:stats.damage,createdAt:now};
+  next.units[id]={id,ownerId:playerId,provinceId,type,level:level as 1|2|3,count:1,hp:stats.hp,maxHp:stats.hp,damage:stats.damage,createdAt:now};
   return {ok:true,state:next};
+}
+export function mergeUnits(state:MatchState,playerId:string,unitIds:string[],now:number):GameActionResult {
+  if(unitIds.length<2||new Set(unitIds).size!==unitIds.length)return {ok:false,error:"SELECT_AT_LEAST_TWO_UNITS"};
+  const selected=unitIds.map(id=>state.units[id]);
+  if(selected.some(u=>!u))return {ok:false,error:"UNIT_NOT_FOUND"};
+  const first=selected[0];
+  if(selected.some(u=>u.ownerId!==playerId))return {ok:false,error:"NOT_UNIT_OWNER"};
+  if(selected.some(u=>u.type!==first.type||u.provinceId!==first.provinceId))return {ok:false,error:"UNITS_MUST_MATCH_TYPE_AND_PROVINCE"};
+  if(state.battles[first.provinceId])return {ok:false,error:"UNIT_IN_BATTLE"};
+  const next=clone(state);
+  const mergedId=crypto.randomUUID();
+  const count=selected.reduce((n,u)=>n+u.count,0);
+  next.units[mergedId]={id:mergedId,ownerId:playerId,provinceId:first.provinceId,type:first.type,level:Math.max(...selected.map(u=>u.level)) as 1|2|3,count,hp:selected.reduce((n,u)=>n+u.hp,0),maxHp:selected.reduce((n,u)=>n+u.maxHp,0),damage:selected.reduce((n,u)=>n+u.damage,0),createdAt:now};
+  for(const id of unitIds)delete next.units[id];
+  return {ok:true,state:next,message:"تم دمج الوحدات المتوافقة في كتيبة واحدة."};
+}
+export function splitUnit(state:MatchState,playerId:string,unitId:string,now:number):GameActionResult {
+  const unit=state.units[unitId];
+  if(!unit)return {ok:false,error:"UNIT_NOT_FOUND"};
+  if(unit.ownerId!==playerId)return {ok:false,error:"NOT_UNIT_OWNER"};
+  if(unit.count<2)return {ok:false,error:"BATTALION_TOO_SMALL_TO_SPLIT"};
+  if(state.battles[unit.provinceId])return {ok:false,error:"UNIT_IN_BATTLE"};
+  const next=clone(state),source=next.units[unitId];
+  const firstCount=Math.floor(source.count/2),secondCount=source.count-firstCount;
+  const ratio=firstCount/source.count;
+  const newId=crypto.randomUUID();
+  const firstHp=source.hp*ratio,firstMax=source.maxHp*ratio,firstDamage=source.damage*ratio;
+  source.count=firstCount;source.hp=firstHp;source.maxHp=firstMax;source.damage=firstDamage;
+  next.units[newId]={...source,id:newId,count:secondCount,hp:unit.hp-firstHp,maxHp:unit.maxHp-firstMax,damage:unit.damage-firstDamage,createdAt:now};
+  return {ok:true,state:next,message:"تم تقسيم الكتيبة إلى وحدتين."};
 }
 export function moveUnit(state:MatchState,playerId:string,unitId:string,targetProvinceId:string,now:number):GameActionResult {
   const unit=state.units[unitId], target=state.economy.provinces[targetProvinceId];
@@ -145,7 +175,7 @@ export function publicMatch(state:MatchState,viewerId:string) {
     provinces:Object.values(state.economy.provinces).map(p=>({id:p.id,name:PROVINCE_BY_ID[p.id].name,country:PROVINCE_BY_ID[p.id].country,ownerId:p.ownerId,buildings:p.buildings})),
     units:Object.values(state.units),
     battles:Object.values(state.battles),
-    me:{...state.economy.players[viewerId],country:state.players[viewerId]?.country},
+    me:{...state.economy.players[viewerId],country:state.players[viewerId]?.country,capitalProvinceId:state.players[viewerId]?CAPITAL_PROVINCE[state.players[viewerId].country]:undefined},
     winnerId:state.winnerId,startedAt:state.startedAt
   };
 }
