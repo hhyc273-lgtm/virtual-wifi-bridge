@@ -106,7 +106,7 @@ export function buildBuilding(
   const province = state.provinces[provinceId];
   if (!province) return { ok: false, error: "PROVINCE_NOT_FOUND" };
   if (province.ownerId !== playerId) return { ok: false, error: "NOT_PROVINCE_OWNER" };
-  if (!(type in BUILD_COST)) return { ok: false, error: "UNKNOWN_BUILDING" };
+  if (!Object.prototype.hasOwnProperty.call(BUILD_COST, type)) return { ok: false, error: "UNKNOWN_BUILDING" };
   if (province.buildings.length >= BUILDING_SLOTS_PER_PROVINCE) {
     return { ok: false, error: "PROVINCE_SLOTS_FULL" };
   }
@@ -132,8 +132,10 @@ export function upgradeBuilding(
   state: EconomyState,
   playerId: string,
   provinceId: string,
-  buildingId: string
+  buildingId: string,
+  now: number
 ): EconomyResult {
+  if (!Number.isFinite(now) || now < 0) return { ok: false, error: "INVALID_TIME" };
   const player = state.players[playerId];
   if (!player) return { ok: false, error: "PLAYER_NOT_FOUND" };
   const province = state.provinces[provinceId];
@@ -153,6 +155,7 @@ export function upgradeBuilding(
   next.players[playerId].gold -= cost;
   const nextBuilding = next.provinces[provinceId].buildings.find(item => item.id === buildingId)!;
   nextBuilding.level = nextLevel as 2 | 3;
+  nextBuilding.lastProductionAt = now;
   return { ok: true, state: next };
 }
 
