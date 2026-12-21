@@ -25,8 +25,9 @@ function renderMap(){
   const group=make("g",{class:"province-node"+(selectedProvinceId===p.id?" selected":"")});
   group.append(make("circle",{cx:p.x,cy:p.y,r:18,class:mine?"node-own":"node-enemy"}));
   const units=(match?.units||[]).filter(u=>u.provinceId===p.id);
-  if(units.length)group.append(make("circle",{cx:p.x+15,cy:p.y-15,r:9,class:"unit-count"}));
-  if(units.length){const t=make("text",{x:p.x+15,y:p.y-11,class:"unit-count-text"});t.textContent=String(units.length);group.append(t);}
+  const unitCount=units.reduce((sum,u)=>sum+(u.count||1),0);
+  if(unitCount)group.append(make("circle",{cx:p.x+15,cy:p.y-15,r:9,class:"unit-count"}));
+  if(unitCount){const t=make("text",{x:p.x+15,y:p.y-11,class:"unit-count-text"});t.textContent=String(unitCount);group.append(t);}
   const label=make("text",{x:p.x,y:p.y+34,class:"province-label"});label.textContent=p.name;group.append(label);
   group.addEventListener("click",()=>onProvinceClick(p.id));svg.append(group);
  });
@@ -52,6 +53,10 @@ function renderGame(){
  const units=(match.units||[]).filter(u=>u.provinceId===selectedProvinceId);
  if(!units.length){const empty=document.createElement("p");empty.className="muted";empty.textContent="لا توجد وحدات في هذه المحافظة."; $("unitList").append(empty);}
  units.forEach(u=>{const row=document.createElement("button");row.className="unit-row"+(selectedUnitId===u.id?" active":"");row.textContent=(u.ownerId===session.playerId?"قواتك: ":"قوات الخصم: ")+unitNames[u.type]+" ×"+(u.count||1)+" · "+Math.ceil(u.hp)+"/"+Math.ceil(u.maxHp)+" صحة";row.disabled=u.ownerId!==session.playerId;row.addEventListener("click",()=>{selectedUnitId=u.id;gameFeedback("تم اختيار الوحدة. اختر محافظة مجاورة على الخريطة للتحرك أو الهجوم.");renderGame();});$("unitList").append(row);});
+ const actions=$("battalionActions");actions.replaceChildren();
+ const selectedUnit=(match.units||[]).find(u=>u.id===selectedUnitId);
+ if(selectedUnit&&selectedUnit.ownerId===session.playerId&&selectedUnit.count>=2){const split=document.createElement("button");split.className="tiny-button";split.textContent="تقسيم الكتيبة";split.addEventListener("click",()=>send({type:"split",unitId:selectedUnit.id}));actions.append(split);}
+ if(selected&&selected.ownerId===session.playerId){const groups={};units.filter(u=>u.ownerId===session.playerId).forEach(u=>(groups[u.type]??=[]).push(u));Object.entries(groups).filter(([type,list])=>list.length>=2).forEach(([type,list])=>{const merge=document.createElement("button");merge.className="tiny-button";merge.textContent="دمج "+unitNames[type];merge.addEventListener("click",()=>send({type:"merge",unitIds:list.map(u=>u.id)}));actions.append(merge);});}
  renderMap();
  if(match.winnerId){const winner=match.players.find(x=>x.id===match.winnerId);$("winnerBanner").textContent="انتهت المباراة — الفائز: "+(winner?.name||"");$("winnerBanner").classList.remove("hidden");}
 }
