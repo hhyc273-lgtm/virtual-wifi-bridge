@@ -25,7 +25,7 @@ export class Room extends DurableObject<RoomEnv> {
     const url = new URL(request.url);
     if (url.pathname === "/init" && request.method === "POST") return this.initialize(request);
     if (url.pathname === "/join" && request.method === "POST") return this.join(request);
-    if (url.pathname === "/ws") return this.connect(request, url);
+    if (url.pathname === "/ws") return this.handleWebSocketConnect(request, url);
     return Response.json({ error: "Not found" }, { status: 404 });
   }
 
@@ -74,7 +74,7 @@ export class Room extends DurableObject<RoomEnv> {
     });
   }
 
-  private async connect(request: Request, url: URL): Promise<Response> {
+  private async handleWebSocketConnect(request: Request, url: URL): Promise<Response> {
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("WebSocket required", { status: 426 });
     }
