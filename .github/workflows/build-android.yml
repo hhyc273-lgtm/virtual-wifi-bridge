@@ -42,8 +42,16 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Validate TypeScript and economy tests
+        run: |
+          npm run typecheck
+          npm test
+
       - name: Generate Android project
         run: npx cap add android
+
+      - name: Lock game orientation to landscape
+        run: node scripts/set-android-landscape.mjs
 
       - name: Sync Android project
         run: npx cap sync android
