@@ -39,7 +39,7 @@ function renderGame(){
  if(!match)return;$("gameView").classList.remove("hidden");
  $("gold").textContent=Number(match.me?.gold||0).toLocaleString("en-US");
  $("countryName").textContent=match.me?.country==="SY"?"قيادة سوريا":"قيادة العراق";
- const p=match.provinces.find(x=>x.id===selectedProvinceId)||match.provinces.find(x=>x.ownerId===session.playerId);
+ const p=match.provinces.find(x=>x.id===selectedProvinceId)||match.provinces.find(x=>x.id===match.me?.capitalProvinceId)||match.provinces.find(x=>x.ownerId===session.playerId);
  if(p)selectedProvinceId=p.id;
  const selected=match.provinces.find(x=>x.id===selectedProvinceId);
  $("provinceName").textContent=selected?.name||"اختر محافظة";
@@ -51,7 +51,7 @@ function renderGame(){
  $("unitList").replaceChildren();
  const units=(match.units||[]).filter(u=>u.provinceId===selectedProvinceId);
  if(!units.length){const empty=document.createElement("p");empty.className="muted";empty.textContent="لا توجد وحدات في هذه المحافظة."; $("unitList").append(empty);}
- units.forEach(u=>{const row=document.createElement("button");row.className="unit-row"+(selectedUnitId===u.id?" active":"");row.textContent=(u.ownerId===session.playerId?"قواتك: ":"قوات الخصم: ")+unitNames[u.type]+" · "+u.hp+"/"+u.maxHp+" صحة";row.disabled=u.ownerId!==session.playerId;row.addEventListener("click",()=>{selectedUnitId=u.id;gameFeedback("تم اختيار الوحدة. اختر محافظة مجاورة على الخريطة للتحرك أو الهجوم.");renderGame();});$("unitList").append(row);});
+ units.forEach(u=>{const row=document.createElement("button");row.className="unit-row"+(selectedUnitId===u.id?" active":"");row.textContent=(u.ownerId===session.playerId?"قواتك: ":"قوات الخصم: ")+unitNames[u.type]+" ×"+(u.count||1)+" · "+Math.ceil(u.hp)+"/"+Math.ceil(u.maxHp)+" صحة";row.disabled=u.ownerId!==session.playerId;row.addEventListener("click",()=>{selectedUnitId=u.id;gameFeedback("تم اختيار الوحدة. اختر محافظة مجاورة على الخريطة للتحرك أو الهجوم.");renderGame();});$("unitList").append(row);});
  renderMap();
  if(match.winnerId){const winner=match.players.find(x=>x.id===match.winnerId);$("winnerBanner").textContent="انتهت المباراة — الفائز: "+(winner?.name||"");$("winnerBanner").classList.remove("hidden");}
 }
@@ -60,6 +60,6 @@ $("joinRoom").addEventListener("click",async()=>{const code=$("roomCode").value.
 $("copyCode").addEventListener("click",async()=>{if(!session)return;try{await navigator.clipboard.writeText(session.code);$("copyCode").textContent="تم النسخ";}catch{feedback("انسخ الرمز يدوياً.","error");}});
 $("roomCode").addEventListener("input",e=>e.target.value=e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6));
 $("buildButton").addEventListener("click",()=>{if(!selectedProvinceId)return gameFeedback("اختر محافظة أولاً.","error");send({type:"build",provinceId:selectedProvinceId,buildingType:$("buildingType").value});});
-$("recruitButton").addEventListener("click",()=>{if(!selectedProvinceId)return gameFeedback("اختر محافظة أولاً.","error");const v=$("unitType").value;send({type:"recruit",provinceId:selectedProvinceId,unitType:v,level:v==="helicopter"?1:undefined});});
+$("recruitButton").addEventListener("click",()=>{if(!selectedProvinceId)return gameFeedback("اختر محافظة أولاً.","error");const choice=$("unitType").value;const v=choice==="helicopter2"?"helicopter":choice;send({type:"recruit",provinceId:selectedProvinceId,unitType:v,level:choice==="helicopter2"?2:choice==="helicopter"?1:undefined});});
 fetch("/api/map").then(r=>r.json()).then(d=>{provinceDefs=d.provinces||[];renderMap();}).catch(()=>{});
 fetch("/api/health").then(r=>r.json()).then(d=>{$("connectionText").textContent=d.ok?"الخدمة جاهزة":"الخدمة غير متاحة";$("connectionDot").parentElement.classList.toggle("online",!!d.ok);}).catch(()=>{$("connectionText").textContent="غير متصل بالخادم";});
