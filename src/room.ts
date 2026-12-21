@@ -117,14 +117,18 @@ export class Room extends DurableObject<RoomEnv> {
   }
 
   async alarm():Promise<void>{
-    let match=await this.ctx.storage.get<MatchState>("match");
-    if(!match)return;
-    const result=processGameTick(match,Date.now());
-    if(!result.ok)return;
-    match=result.state;
-    await this.ctx.storage.put("match",match);
-    this.broadcastMatch(match);
-    if(!match.winnerId)await this.ctx.storage.setAlarm(Date.now()+1000);
+    const now=Date.now();
+    const outcome=await this.ctx.storage.transaction(async txn=>{
+      const match=await txn.get<MatchState>("match");
+      if(!match)return null;
+      const result=processGameTick(match,now);
+      if(!result.ok)return null;
+      await txn.put("match",result.state);
+      return result.state;
+    });
+    if(!outcome)return;
+    this.broadcastMatch(outcome);
+    if(!outcome.winnerId)await this.ctx.storage.setAlarm(now+1000);
   }
 
   private publicRoom(room:RoomData){
