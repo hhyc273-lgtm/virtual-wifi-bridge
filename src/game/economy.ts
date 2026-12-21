@@ -13,6 +13,7 @@ export interface Building {
   level: 1 | 2 | 3;
   createdAt: number;
   lastProductionAt: number;
+  lastHealAt: number;
 }
 
 export interface ProvinceEconomy {
@@ -123,7 +124,8 @@ export function buildBuilding(
     type,
     level: 1,
     createdAt: now,
-    lastProductionAt: now
+    lastProductionAt: now,
+    lastHealAt: now
   });
   return { ok: true, state: next };
 }
@@ -155,7 +157,8 @@ export function upgradeBuilding(
   next.players[playerId].gold -= cost;
   const nextBuilding = next.provinces[provinceId].buildings.find(item => item.id === buildingId)!;
   nextBuilding.level = nextLevel as 2 | 3;
-  nextBuilding.lastProductionAt = now;\n  nextBuilding.lastHealAt = now;
+  nextBuilding.lastProductionAt = now;
+  nextBuilding.lastHealAt = now;
   return { ok: true, state: next };
 }
 
