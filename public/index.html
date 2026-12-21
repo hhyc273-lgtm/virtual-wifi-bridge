@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101a16">
+  <meta name="description" content="Generals Arabia — لعبة استراتيجية حربية مباشرة عبر الإنترنت">
+  <title>Generals Arabia</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Generals Arabia">
+      <span class="brand-mark">GA</span>
+      <span><strong>GENERALS ARABIA</strong><small>قيادة • استراتيجية • سيطرة</small></span>
+    </a>
+    <span class="connection"><i id="connectionDot"></i><span id="connectionText">جارٍ الاتصال</span></span>
+  </header>
+
+  <main class="layout">
+    <section class="hero">
+      <div class="eyebrow">ساحة المعركة تبدأ بقرار</div>
+      <h1>قُد جيشك.<br><em>واصنع حدودك.</em></h1>
+      <p>لعبة استراتيجية حربية آنية، مواجهة لاعب ضد لاعب، تبدأ من سوريا والعراق.</p>
+      <div class="hero-tags"><span>1 ضد 1</span><span>وقت حقيقي</span><span>خريطة تفاعلية</span></div>
+    </section>
+
+    <section class="panel" aria-labelledby="roomTitle">
+      <div class="panel-head"><div><div class="eyebrow">القيادة والسيطرة</div><h2 id="roomTitle">غرف المعارك</h2></div><span class="live-mark">ONLINE</span></div>
+      <label for="playerName">اسم القائد</label>
+      <input id="playerName" maxlength="20" placeholder="اكتب اسمك داخل اللعبة" autocomplete="nickname">
+      <button id="createRoom" class="primary">إنشاء غرفة جديدة <span>←</span></button>
+      <div class="separator"><span>أو انضم إلى معركة</span></div>
+      <div class="join-row"><input id="roomCode" maxlength="6" placeholder="رمز الغرفة" aria-label="رمز الغرفة" dir="ltr"><button id="joinRoom" class="secondary">انضمام</button></div>
+      <p id="feedback" class="feedback" role="status">أنشئ غرفة وشارك رمزها مع لاعب آخر.</p>
+    </section>
+
+    <section id="lobby" class="panel lobby hidden">
+      <div class="panel-head"><div><div class="eyebrow">غرفة المعركة</div><h2>بانتظار الخصم</h2></div><span id="roomStatus" class="status-pill">بانتظار لاعب</span></div>
+      <div class="room-code"><span>رمز الغرفة</span><strong id="roomCodeDisplay">------</strong><button id="copyCode" class="copy">نسخ</button></div>
+      <div id="players" class="players"></div>
+      <p class="muted">ستظهر حالة الاتصال هنا. تبدأ المباراة بعد اكتمال اللاعبين واعتماد قواعد البداية.</p>
+    </section>
+
+    <section class="map-preview">
+      <div class="map-copy"><div class="eyebrow">ميدان العمليات الأول</div><h2>سوريا والعراق</h2><p>الخريطة الجغرافية التفصيلية قيد التجهيز. لن نعرض حدوداً تقريبية على أنها حدود رسمية.</p></div>
+      <div class="map-art" aria-label="معاينة زخرفية للخريطة"><div class="map-grid"></div><span class="map-label label-one">سوريا</span><span class="map-label label-two">العراق</span><span class="map-pin pin-one"></span><span class="map-pin pin-two"></span></div>
+    </section>
+
+    <footer>نسخة تأسيسية قيد التطوير — إنشاء الغرف والاتصال المباشر فقط. أنظمة القتال والاقتصاد لم تُنفذ بعد.</footer>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>
