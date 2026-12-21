@@ -1,0 +1,25 @@
+name: Validate Generals Arabia
+
+on:
+  push:
+    branches: [generals-arabia]
+  pull_request:
+    branches: [generals-arabia]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: TypeScript checks
+        run: npm run typecheck
+      - name: Economy tests
+        run: npm test
