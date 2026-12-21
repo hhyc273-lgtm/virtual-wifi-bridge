@@ -8,7 +8,7 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "android:sync": "cap sync android",
-    "test": "tsx --test src/game/economy.test.ts"
+    "test": "tsx --test src/game/*.test.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
