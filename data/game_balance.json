@@ -7,9 +7,7 @@
     "gold": 1500
   },
   "resources": [
-    "gold",
-    "oil",
-    "iron"
+    "gold"
   ],
   "rules": {
     "province_building_slots": 8,
@@ -34,7 +32,7 @@
           }
         },
         "2": {
-          "upgrade_cost_gold": null,
+          "upgrade_cost_gold": 2000,
           "production": {
             "resource": "gold",
             "amount": 150,
@@ -42,7 +40,7 @@
           }
         },
         "3": {
-          "upgrade_cost_gold": null,
+          "upgrade_cost_gold": 2500,
           "production": {
             "resource": "gold",
             "amount": 170,
@@ -56,65 +54,6 @@
       "build_cost_gold": 3000,
       "upgradeable": false,
       "unlocks_details": "not_defined"
-    },
-    "oil_field": {
-      "name_ar": "حقل النفط",
-      "levels": {
-        "1": {
-          "build_cost_gold": 5000,
-          "production": {
-            "resource": "oil",
-            "amount": 300,
-            "every_seconds": 5
-          }
-        },
-        "2": {
-          "upgrade_cost_gold": 3000,
-          "production": {
-            "resource": "oil",
-            "amount": 3000,
-            "every_seconds": 4
-          },
-          "confirmation_required": true
-        },
-        "3": {
-          "upgrade_cost_gold": 4000,
-          "production": {
-            "resource": "oil",
-            "amount": 400,
-            "every_seconds": 2
-          }
-        }
-      }
-    },
-    "iron_factory": {
-      "name_ar": "مصنع الحديد",
-      "levels": {
-        "1": {
-          "build_cost_gold": 2000,
-          "production": {
-            "resource": "iron",
-            "amount": 180,
-            "every_seconds": 5
-          }
-        },
-        "2": {
-          "upgrade_cost_gold": 1500,
-          "production": {
-            "resource": "iron",
-            "amount": 200,
-            "every_seconds": 3
-          }
-        },
-        "3": {
-          "upgrade_cost_gold": 3000,
-          "production": {
-            "resource": "iron",
-            "amount": 250,
-            "every_seconds": 2
-          }
-        }
-      }
     },
     "barracks": {
       "name_ar": "معسكر الجنود",
@@ -273,8 +212,6 @@
     ]
   },
   "unresolved": [
-    "gold_mine_upgrade_costs_levels_2_and_3",
-    "confirm_oil_field_level_2_output_3000_every_4_seconds",
     "main_arms_factory_unlocks_and_production_slots",
     "tank_and_other_ground_unit_stats_and_prices",
     "unit_production_times_and_queue_limits",
@@ -283,6 +220,8 @@
     "combat_rate_range_speed_armor_and_damage_resolution",
     "reconnaissance_ranges_and_information_retention",
     "weather_numeric_effects",
-    "online_rooms_authority_synchronization_and_reconnection"
+    "online_rooms_authority_synchronization_and_reconnection",
+    "apk_package_id_and_release_signing_configuration",
+    "cloudflare_public_game_url_for_android_app_build"
   ]
 }
