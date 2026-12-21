@@ -173,8 +173,8 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
 export function publicMatch(state:MatchState,viewerId:string) {
   return {
     players:Object.values(state.players).map(p=>({id:p.id,name:p.name,country:p.country})),
-    provinces:Object.values(state.economy.provinces).map(p=>({id:p.id,name:PROVINCE_BY_ID[p.id].name,country:PROVINCE_BY_ID[p.id].country,ownerId:p.ownerId,buildings:p.buildings})),
-    units:Object.values(state.units),
+    provinces:Object.values(state.economy.provinces).map(p=>({id:p.id,name:PROVINCE_BY_ID[p.id].name,country:PROVINCE_BY_ID[p.id].country,ownerId:p.ownerId,buildings:p.ownerId===viewerId?p.buildings:[],intelKnown:p.ownerId===viewerId})),
+    units:Object.values(state.units).filter(u=>u.ownerId===viewerId||!!state.battles[u.provinceId]),
     battles:Object.values(state.battles),
     me:{...state.economy.players[viewerId],country:state.players[viewerId]?.country,capitalProvinceId:state.players[viewerId]?CAPITAL_PROVINCE[state.players[viewerId].country]:undefined},
     winnerId:state.winnerId,startedAt:state.startedAt
