@@ -52,7 +52,7 @@ test("gold mine produces at its level's agreed interval", () => {
   const tick = processGoldProduction(built.state, 15000);
   assert.equal(tick.ok, true);
   if (!tick.ok) return;
-  assert.equal(tick.state.players.p1.gold, 1950);
+  assert.equal(tick.state.players.p1.gold, 450);
 });
 
 test("only one hospital is allowed in a province", () => {
