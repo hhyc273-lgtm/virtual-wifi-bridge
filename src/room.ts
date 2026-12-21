@@ -46,9 +46,9 @@ export class Room extends DurableObject<RoomEnv> {
     });
     if("error" in outcome)return Response.json({error:outcome.error},{status:outcome.status});
     await this.ctx.storage.setAlarm(now+1000);
-    this.broadcast({type:"room_updated",room:this.publicRoom(outcome.room)});
-    this.broadcastMatch(outcome.match);
-    return Response.json(this.joinResponse(outcome.room,outcome.player));
+    this.broadcast({type:"room_updated",room:this.publicRoom(outcome.room!)});
+    this.broadcastMatch(outcome.match!);
+    return Response.json(this.joinResponse(outcome.room!,outcome.player!));
   }
 
   private joinResponse(room:RoomData,player:Player){
