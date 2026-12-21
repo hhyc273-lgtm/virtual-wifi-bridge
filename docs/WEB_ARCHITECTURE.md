@@ -14,7 +14,7 @@
 - `src/room.ts`: إنشاء المباراة، مصادقة جلسة اللاعب، أوامر WebSocket، وتحديثات المباراة.
 - `src/game/economy.ts`: قواعد الذهب والبناء والترقية والإنتاج.
 - `src/game/map.ts`: 32 محافظة وروابط الجوار.
-- `src/game/match.ts`: توزيع الملكية، التجنيد، الحركة، المعارك، المستشفى، ودمج/فصل الكتائب.
+- `src/game/match.ts`: توزيع الملكية، التجنيد، الحركة، المعارك، المستشفى، ودمج/فصل الكتائب.\n- `src/embedded-assets.ts`: ملفات الواجهة المضمّنة التي يولّدها سكربت البناء.
 - `wrangler.toml`: ربط Durable Object والملفات الثابتة.
 
 ## تدفق المباراة
@@ -60,4 +60,4 @@ npm run typecheck
 npm test
 ```
 
-إعدادات Wrangler موجودة في `wrangler.toml`. يجب نشر آخر مصدر على Cloudflare واختبار رابط Worker بعد كل تحديث؛ وجود تغييرات في GitHub لا يعني أنها أصبحت منشورة تلقائياً.
+إعدادات Wrangler موجودة في `wrangler.toml`. يجب نشر آخر مصدر على Cloudflare واختبار رابط Worker بعد كل تحديث؛ تم نشر حزمة Alpha الحالية على Worker `generals-arabia` بتاريخ 2026-12-21. عند تعديل ملفات المصدر، يبني GitHub Actions الحزمة في `dist/worker.js` و`dist/worker.base64`؛ ويجب نشر الحزمة الناتجة إلى Cloudflare ثم اختبارها من متصفح حقيقي.
