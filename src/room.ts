@@ -44,7 +44,7 @@ export class Room extends DurableObject<RoomEnv> {
       await txn.put("match",match);
       return {room,player,match};
     });
-    if(outcome.error)return Response.json({error:outcome.error},{status:outcome.status});
+    if("error" in outcome)return Response.json({error:outcome.error},{status:outcome.status});
     await this.ctx.storage.setAlarm(now+1000);
     this.broadcast({type:"room_updated",room:this.publicRoom(outcome.room)});
     this.broadcastMatch(outcome.match);
@@ -109,7 +109,7 @@ export class Room extends DurableObject<RoomEnv> {
       await txn.put("match",match);
       return {match,message:action.message};
     });
-    if(outcome.error){this.sendError(socket,outcome.error);return;}
+    if("error" in outcome){this.sendError(socket,outcome.error);return;}
     if(!outcome.match)return;
     await this.ctx.storage.setAlarm(Date.now()+1000);
     this.broadcastMatch(outcome.match);
