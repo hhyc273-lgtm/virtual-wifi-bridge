@@ -143,7 +143,7 @@ export class Room extends DurableObject<RoomEnv> {
       BUILDING_NOT_FOUND:"المبنى غير موجود.",UNKNOWN_BUILDING:"نوع المبنى غير معروف.",INSUFFICIENT_GOLD:"الذهب غير كافٍ.",
       PROVINCE_SLOTS_FULL:"اكتملت خانات البناء في المحافظة.",HOSPITAL_ALREADY_EXISTS:"يوجد مستشفى بالفعل في هذه المحافظة.",
       MAX_LEVEL_REACHED:"وصل المبنى إلى المستوى الأقصى.",BUILDING_NOT_UPGRADEABLE:"هذا المبنى غير قابل للترقية.",
-      INVALID_TIME:"توقيت العملية غير صالح.",NEED_BARRACKS:"تحتاج إلى ثكنة لتجنيد الجنود.",NEED_AIRFIELD:"تحتاج إلى مطار حربي.",
+      INVALID_TIME:"توقيت العملية غير صالح.",UNKNOWN_UNIT_TYPE:"نوع الوحدة غير معروف.",TOO_MANY_UNITS_TO_MERGE:"عدد الوحدات المحدد كبير جداً للدمج دفعة واحدة.",NEED_BARRACKS:"تحتاج إلى ثكنة لتجنيد الجنود.",NEED_AIRFIELD:"تحتاج إلى مطار حربي.",
       HELICOPTER_REQUIRES_AIRFIELD_LEVEL_3:"المروحية تتطلب مطاراً حربياً بالمستوى الثالث.",INVALID_UNIT_LEVEL:"مستوى الوحدة غير صالح.",
       UNIT_LEVEL_MATCHES_FACILITY:"مستوى الوحدة يطابق مستوى المبنى.",UNIT_NOT_FOUND:"الوحدة غير موجودة.",NOT_UNIT_OWNER:"هذه الوحدة ليست لك.",
       SELECT_AT_LEAST_TWO_UNITS:"اختر وحدتين على الأقل للدمج.",UNITS_MUST_MATCH_TYPE_AND_PROVINCE:"يمكن دمج وحدات النوع نفسه الموجودة في المحافظة نفسها فقط.",BATTALION_TOO_SMALL_TO_SPLIT:"يجب أن تضم الكتيبة وحدتين على الأقل لتقسيمها.",
