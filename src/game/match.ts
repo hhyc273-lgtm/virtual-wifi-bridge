@@ -2,9 +2,10 @@ import { buildBuilding, createEconomy, processGoldProduction, upgradeBuilding, t
 import { PROVINCES, PROVINCE_BY_ID, CAPITAL_PROVINCE, type Country } from "./map";
 
 export type UnitType = "soldier" | "fighter" | "helicopter";
+export interface UnitComponent { type:UnitType; level:1|2|3; hp:number; maxHp:number; damage:number; }
 export interface MilitaryUnit {
   id: string; ownerId: string; provinceId: string; type: UnitType;
-  level: 1 | 2 | 3; count:number; hp: number; maxHp: number; damage: number; createdAt: number;
+  level: 1 | 2 | 3; count:number; hp: number; maxHp: number; damage: number; components:UnitComponent[]; createdAt: number;
 }
 export interface Battle {
   provinceId: string; attackerId: string; defenderId: string;
@@ -29,7 +30,7 @@ const unitStats = (type:UnitType, level:number) => {
 const clone = (s:MatchState):MatchState => ({
   ...s, players:Object.fromEntries(Object.entries(s.players).map(([k,v])=>[k,{...v}])),
   economy:{players:Object.fromEntries(Object.entries(s.economy.players).map(([k,v])=>[k,{...v}])),provinces:Object.fromEntries(Object.entries(s.economy.provinces).map(([k,v])=>[k,{...v,buildings:v.buildings.map(b=>({...b}))}]))},
-  units:Object.fromEntries(Object.entries(s.units).map(([k,v])=>[k,{...v}])),
+  units:Object.fromEntries(Object.entries(s.units).map(([k,v])=>[k,{...v,components:v.components.map(component=>({...component}))}])),
   battles:Object.fromEntries(Object.entries(s.battles).map(([k,v])=>[k,{...v}]))
 });
 export function createMatch(playerA:{id:string;name:string},playerB:{id:string;name:string},now:number):MatchState {
@@ -70,7 +71,7 @@ export function recruitUnit(state:MatchState,playerId:string,provinceId:string,t
   if(next.economy.players[playerId].gold<stats.cost) return {ok:false,error:"INSUFFICIENT_GOLD"};
   next.economy.players[playerId].gold-=stats.cost;
   const id=crypto.randomUUID();
-  next.units[id]={id,ownerId:playerId,provinceId,type,level:level as 1|2|3,count:1,hp:stats.hp,maxHp:stats.hp,damage:stats.damage,createdAt:now};
+  next.units[id]={id,ownerId:playerId,provinceId,type,level:level as 1|2|3,count:1,hp:stats.hp,maxHp:stats.hp,damage:stats.damage,components:[{type,level:level as 1|2|3,hp:stats.hp,maxHp:stats.hp,damage:stats.damage}],createdAt:now};
   return {ok:true,state:next};
 }
 export function mergeUnits(state:MatchState,playerId:string,unitIds:string[],now:number):GameActionResult {
@@ -85,7 +86,8 @@ export function mergeUnits(state:MatchState,playerId:string,unitIds:string[],now
   const next=clone(state);
   const mergedId=crypto.randomUUID();
   const count=selected.reduce((n,u)=>n+u.count,0);
-  next.units[mergedId]={id:mergedId,ownerId:playerId,provinceId:first.provinceId,type:first.type,level:Math.max(...selected.map(u=>u.level)) as 1|2|3,count,hp:selected.reduce((n,u)=>n+u.hp,0),maxHp:selected.reduce((n,u)=>n+u.maxHp,0),damage:selected.reduce((n,u)=>n+u.damage,0),createdAt:now};
+  const components=selected.flatMap(u=>u.components.map(component=>({...component})));
+  next.units[mergedId]={id:mergedId,ownerId:playerId,provinceId:first.provinceId,type:first.type,level:Math.max(...components.map(component=>component.level)) as 1|2|3,count:components.length,hp:components.reduce((n,u)=>n+u.hp,0),maxHp:components.reduce((n,u)=>n+u.maxHp,0),damage:components.reduce((n,u)=>n+u.damage,0),components,createdAt:now};
   for(const id of unitIds)delete next.units[id];
   return {ok:true,state:next,message:"تم دمج الوحدات المتوافقة في كتيبة واحدة."};
 }
@@ -96,12 +98,12 @@ export function splitUnit(state:MatchState,playerId:string,unitId:string,now:num
   if(unit.count<2)return {ok:false,error:"BATTALION_TOO_SMALL_TO_SPLIT"};
   if(state.battles[unit.provinceId])return {ok:false,error:"UNIT_IN_BATTLE"};
   const next=clone(state),source=next.units[unitId];
-  const firstCount=Math.floor(source.count/2),secondCount=source.count-firstCount;
-  const ratio=firstCount/source.count;
-  const newId=crypto.randomUUID();
-  const firstHp=source.hp*ratio,firstMax=source.maxHp*ratio,firstDamage=source.damage*ratio;
-  source.count=firstCount;source.hp=firstHp;source.maxHp=firstMax;source.damage=firstDamage;
-  next.units[newId]={...source,id:newId,count:secondCount,hp:unit.hp-firstHp,maxHp:unit.maxHp-firstMax,damage:unit.damage-firstDamage,createdAt:now};
+  const splitAt=Math.floor(source.components.length/2);
+  const firstComponents=source.components.slice(0,splitAt),secondComponents=source.components.slice(splitAt);
+  const summarize=(components:UnitComponent[])=>({components,count:components.length,level:Math.max(...components.map(c=>c.level)) as 1|2|3,hp:components.reduce((n,c)=>n+c.hp,0),maxHp:components.reduce((n,c)=>n+c.maxHp,0),damage:components.reduce((n,c)=>n+c.damage,0)});
+  const first=summarize(firstComponents),second=summarize(secondComponents),newId=crypto.randomUUID();
+  Object.assign(source,first);
+  next.units[newId]={...source,id:newId,...second,createdAt:now};
   return {ok:true,state:next,message:"تم تقسيم الكتيبة إلى وحدتين."};
 }
 export function moveUnit(state:MatchState,playerId:string,unitId:string,targetProvinceId:string,now:number):GameActionResult {
@@ -127,9 +129,17 @@ export function moveUnit(state:MatchState,playerId:string,unitId:string,targetPr
 }
 function applyDamage(units:MilitaryUnit[],damage:number):MilitaryUnit[] {
   let remaining=damage;
-  const sorted=[...units].sort((a,b)=>a.hp-b.hp);
-  for(const u of sorted){if(remaining<=0)break;const dealt=Math.min(u.hp,remaining);u.hp-=dealt;remaining-=dealt;}
-  return units.filter(u=>u.hp>0);
+  const components=units.flatMap(unit=>unit.components.map(component=>({unit,component}))).sort((a,b)=>a.component.hp-b.component.hp);
+  for(const item of components){if(remaining<=0)break;const dealt=Math.min(item.component.hp,remaining);item.component.hp-=dealt;remaining-=dealt;}
+  for(const unit of units){
+    unit.components=unit.components.filter(component=>component.hp>0);
+    unit.count=unit.components.length;
+    unit.hp=unit.components.reduce((sum,component)=>sum+component.hp,0);
+    unit.maxHp=unit.components.reduce((sum,component)=>sum+component.maxHp,0);
+    unit.damage=unit.components.reduce((sum,component)=>sum+component.damage,0);
+    if(unit.components.length)unit.level=Math.max(...unit.components.map(component=>component.level)) as 1|2|3;
+  }
+  return units.filter(unit=>unit.components.length>0);
 }
 function checkWinner(state:MatchState) {
   const owners=new Set(Object.values(state.economy.provinces).map(p=>p.ownerId));
