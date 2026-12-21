@@ -1,11 +1,11 @@
 import { Room } from "./room";
 import { PROVINCES } from "./game/map";
+import { EMBEDDED_ASSETS } from "./embedded-assets";
 
 export { Room };
 
 interface Env {
   ROOMS: DurableObjectNamespace<Room>;
-  ASSETS: Fetcher;
 }
 
 const json = (data: unknown, status = 200) =>
@@ -64,6 +64,8 @@ export default {
     }
 
     if (url.pathname.startsWith("/api/")) return json({ error: "المسار غير موجود." }, 404);
-    return env.ASSETS.fetch(request);
+    const asset = EMBEDDED_ASSETS[url.pathname];
+    if (asset && request.method === "GET") return new Response(asset.body, { headers: { "content-type": asset.contentType, "cache-control": "public, max-age=300" } });
+    return new Response("غير موجود", { status: 404 });
   }
 };
