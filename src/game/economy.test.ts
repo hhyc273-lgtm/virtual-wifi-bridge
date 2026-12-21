@@ -6,6 +6,7 @@ import {
   processGoldProduction,
   upgradeBuilding
 } from "./economy";
+import type { EconomyState } from "./economy";
 
 function makeState() {
   return createEconomy(["p1", "p2"], { north: "p1", south: "p2" });
@@ -72,7 +73,7 @@ test("enemy cannot build in a province they do not own", () => {
 });
 
 test("province building capacity is eight", () => {
-  let state = {
+  let state: EconomyState = {
     ...makeState(),
     players: { p1: { id: "p1", gold: 50000 }, p2: { id: "p2", gold: 1500 } }
   };
