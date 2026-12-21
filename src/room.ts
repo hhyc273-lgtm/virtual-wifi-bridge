@@ -28,22 +28,27 @@ export class Room extends DurableObject<RoomEnv> {
   }
 
   private async join(request:Request):Promise<Response>{
-    const room=await this.ctx.storage.get<RoomData>("room");
-    if(!room)return Response.json({error:"الغرفة غير موجودة."},{status:404});
-    if(room.players.length>=2)return Response.json({error:"الغرفة مكتملة."},{status:409});
     const body=await request.json() as {playerName:string};
-    const player:Player={id:crypto.randomUUID(),name:body.playerName,token:crypto.randomUUID(),joinedAt:Date.now()};
-    room.players.push(player);room.status="started";
-    const match=createMatch(
-      {id:room.players[0].id,name:room.players[0].name},
-      {id:player.id,name:player.name},Date.now()
-    );
-    await this.ctx.storage.put("room",room);
-    await this.ctx.storage.put("match",match);
-    await this.ctx.storage.setAlarm(Date.now()+1000);
-    this.broadcast({type:"room_updated",room:this.publicRoom(room)});
-    this.broadcastMatch(match);
-    return Response.json(this.joinResponse(room,player));
+    const now=Date.now();
+    const outcome=await this.ctx.storage.transaction(async txn=>{
+      const room=await txn.get<RoomData>("room");
+      if(!room)return {error:"الغرفة غير موجودة.",status:404};
+      if(room.players.length>=2)return {error:"الغرفة مكتملة.",status:409};
+      const player:Player={id:crypto.randomUUID(),name:body.playerName,token:crypto.randomUUID(),joinedAt:now};
+      room.players.push(player);room.status="started";
+      const match=createMatch(
+        {id:room.players[0].id,name:room.players[0].name},
+        {id:player.id,name:player.name},now
+      );
+      await txn.put("room",room);
+      await txn.put("match",match);
+      return {room,player,match};
+    });
+    if(outcome.error)return Response.json({error:outcome.error},{status:outcome.status});
+    await this.ctx.storage.setAlarm(now+1000);
+    this.broadcast({type:"room_updated",room:this.publicRoom(outcome.room)});
+    this.broadcastMatch(outcome.match);
+    return Response.json(this.joinResponse(outcome.room,outcome.player));
   }
 
   private joinResponse(room:RoomData,player:Player){
