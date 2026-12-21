@@ -90,3 +90,19 @@ test("splitting a mixed-level battalion restores each member's own stats and hea
   assert.deepEqual(restored.map(u=>u.maxHp),[15,25]);
   assert.deepEqual(restored.map(u=>u.damage),[3,8]);
 });
+
+test("friendly reinforcements can enter a province already under attack",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
+  m=wealthy(m,"p1",10000);m=wealthy(m,"p2",5000);
+  for(const provinceId of ["deir_ezzor","homs"]){const b=buildForPlayer(m,"p1",provinceId,"barracks",0);assert.equal(b.ok,true);if(!b.ok)return;m=b.state;}
+  const enemyBuilding=buildForPlayer(m,"p2","anbar","barracks",0);assert.equal(enemyBuilding.ok,true);if(!enemyBuilding.ok)return;m=enemyBuilding.state;
+  for(const provinceId of ["deir_ezzor","homs"]){const u=recruitUnit(m,"p1",provinceId,"soldier",0);assert.equal(u.ok,true);if(u.ok)m=u.state;}
+  const enemy=recruitUnit(m,"p2","anbar","soldier",0);assert.equal(enemy.ok,true);if(!enemy.ok)return;m=enemy.state;
+  const attacker=Object.values(m.units).find(u=>u.ownerId==="p2")!;
+  const attack=moveUnit(m,"p2",attacker.id,"deir_ezzor",1000);assert.equal(attack.ok,true);if(!attack.ok)return;m=attack.state;
+  assert.equal(m.battles.deir_ezzor?.attackerId,"p2");
+  const reinforcement=Object.values(m.units).find(u=>u.ownerId==="p1"&&u.provinceId==="homs")!;
+  const move=moveUnit(m,"p1",reinforcement.id,"deir_ezzor",1500);assert.equal(move.ok,true);if(!move.ok)return;m=move.state;
+  assert.equal(Object.values(m.units).filter(u=>u.ownerId==="p1"&&u.provinceId==="deir_ezzor").length,2);
+  assert.equal(m.battles.deir_ezzor?.defenderId,"p1");
+});
