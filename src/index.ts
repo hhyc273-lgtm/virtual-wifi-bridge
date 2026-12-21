@@ -1,0 +1,65 @@
+import { Room } from "./room";
+
+export { Room };
+
+interface Env {
+  ROOMS: DurableObjectNamespace<Room>;
+  ASSETS: Fetcher;
+}
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+
+function roomCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(bytes, b => chars[b % chars.length]).join("");
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/api/health") {
+      return json({ ok: true, game: "Generals Arabia", service: "cloudflare-worker", status: "foundation" });
+    }
+
+    if (url.pathname === "/api/rooms" && request.method === "POST") {
+      const body = await request.json().catch(() => ({})) as { playerName?: string };
+      const playerName = String(body.playerName || "القائد").trim().slice(0, 20);
+      if (!playerName) return json({ error: "أدخل اسم القائد." }, 400);
+      const code = roomCode();
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(code));
+      const response = await stub.fetch("https://room.internal/init", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code, playerName })
+      });
+      return new Response(response.body, { status: response.status, headers: response.headers });
+    }
+
+    const joinMatch = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{6})\/join$/);
+    if (joinMatch && request.method === "POST") {
+      const body = await request.json().catch(() => ({})) as { playerName?: string };
+      const playerName = String(body.playerName || "القائد").trim().slice(0, 20);
+      if (!playerName) return json({ error: "أدخل اسم القائد." }, 400);
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(joinMatch[1]));
+      return stub.fetch("https://room.internal/join", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ playerName })
+      });
+    }
+
+    const wsMatch = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{6})\/ws$/);
+    if (wsMatch) {
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(wsMatch[1]));
+      return stub.fetch(new Request("https://room.internal/ws" + url.search, request));
+    }
+
+    if (url.pathname.startsWith("/api/")) return json({ error: "المسار غير موجود." }, 404);
+    return env.ASSETS.fetch(request);
+  }
+};
