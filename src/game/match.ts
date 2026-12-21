@@ -108,19 +108,30 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
   const prod=processGoldProduction(state.economy,now);
   if(!prod.ok) return {ok:false,error:prod.error};
   const next=clone(state); next.economy=prod.state; next.lastTickAt=now;
+  // Hospitals treat every friendly damaged unit in their province on their own 30-second timer.
+  for(const province of Object.values(next.economy.provinces)){
+    for(const hospital of province.buildings.filter(b=>b.type==="hospital")){
+      const intervals=Math.floor((now-hospital.lastHealAt)/30000);
+      if(intervals<=0)continue;
+      const percent=({1:0.10,2:0.12,3:0.15} as Record<number,number>)[hospital.level];
+      const patients=Object.values(next.units).filter(u=>u.provinceId===province.id&&u.ownerId===province.ownerId&&u.hp<u.maxHp);
+      for(let tick=0;tick<intervals;tick++)for(const unit of patients)unit.hp=Math.min(unit.maxHp,unit.hp+unit.maxHp*percent);
+      hospital.lastHealAt+=intervals*30000;
+    }
+  }
+  // One simultaneous exchange every five seconds; hospital healing continues during combat.
   for(const [provinceId,battle] of Object.entries(next.battles)){
+    if(now-(battle.startedAt+battle.round*5000)<5000)continue;
     const attackers=Object.values(next.units).filter(u=>u.provinceId===provinceId&&u.ownerId===battle.attackerId);
     const defenders=Object.values(next.units).filter(u=>u.provinceId===provinceId&&u.ownerId===battle.defenderId);
     if(!attackers.length){delete next.battles[provinceId];continue;}
-    if(!defenders.length){
-      next.economy.provinces[provinceId].ownerId=battle.attackerId;delete next.battles[provinceId];continue;
-    }
+    if(!defenders.length){next.economy.provinces[provinceId].ownerId=battle.attackerId;delete next.battles[provinceId];continue;}
     const attackDamage=attackers.reduce((sum,u)=>sum+u.damage,0);
     const defenseDamage=defenders.reduce((sum,u)=>sum+u.damage,0);
     const aliveDefenders=applyDamage(defenders,attackDamage);
     const aliveAttackers=applyDamage(attackers,defenseDamage);
-    for(const u of defenders) if(u.hp<=0) delete next.units[u.id];
-    for(const u of attackers) if(u.hp<=0) delete next.units[u.id];
+    for(const u of defenders)if(u.hp<=0)delete next.units[u.id];
+    for(const u of attackers)if(u.hp<=0)delete next.units[u.id];
     battle.round++;
     if(!aliveAttackers.length){delete next.battles[provinceId];continue;}
     if(!aliveDefenders.length){next.economy.provinces[provinceId].ownerId=battle.attackerId;delete next.battles[provinceId];}
