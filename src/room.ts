@@ -109,7 +109,7 @@ export class Room extends DurableObject<RoomEnv> {
       await txn.put("match",match);
       return {match,message:action.message};
     });
-    if("error" in outcome){this.sendError(socket,outcome.error);return;}
+    if("error" in outcome&&outcome.error){this.sendError(socket,outcome.error);return;}
     if(!outcome.match)return;
     await this.ctx.storage.setAlarm(Date.now()+1000);
     this.broadcastMatch(outcome.match);
