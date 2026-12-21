@@ -11,7 +11,7 @@
     "test": "tsx --test src/game/economy.test.ts"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20261221.0",
+    "@cloudflare/workers-types": "^5.20261217.1",
     "typescript": "^5.9.3",
     "wrangler": "^4.52.0",
     "@capacitor/cli": "^7.4.3",
