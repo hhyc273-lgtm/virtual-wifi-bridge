@@ -30,13 +30,13 @@ test("gold mine build and level 2/3 upgrades charge the agreed costs", () => {
     players: { ...state.players, p1: { ...state.players.p1, gold: 4500 } }
   };
   const mineId = richState.provinces.north.buildings[0].id;
-  const level2 = upgradeBuilding(richState, "p1", "north", mineId);
+  const level2 = upgradeBuilding(richState, "p1", "north", mineId, 1000);
   assert.equal(level2.ok, true);
   if (!level2.ok) return;
   assert.equal(level2.state.players.p1.gold, 2500);
   assert.equal(level2.state.provinces.north.buildings[0].level, 2);
 
-  const level3 = upgradeBuilding(level2.state, "p1", "north", mineId);
+  const level3 = upgradeBuilding(level2.state, "p1", "north", mineId, 2000);
   assert.equal(level3.ok, true);
   if (!level3.ok) return;
   assert.equal(level3.state.players.p1.gold, 0);
