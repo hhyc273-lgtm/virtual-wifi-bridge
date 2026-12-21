@@ -15,11 +15,10 @@ export const PROVINCES: ProvinceDefinition[] = [
   {id:"suwayda",name:"السويداء",country:"SY",x:390,y:570,neighbors:["daraa","rif_dimashq"]},
   {id:"quneitra",name:"القنيطرة",country:"SY",x:245,y:465,neighbors:["damascus","daraa"]},
   {id:"raqqa",name:"الرقة",country:"SY",x:470,y:235,neighbors:["aleppo","hama","homs","deir_ezzor","hasakah"]},
-  {id:"deir_ezzor",name:"دير الزور",country:"SY",x:540,y:345,neighbors:["raqqa","homs","hasakah","abu_kamal"]},
+  {id:"deir_ezzor",name:"دير الزور",country:"SY",x:540,y:345,neighbors:["raqqa","homs","hasakah","anbar"]},
   {id:"hasakah",name:"الحسكة",country:"SY",x:480,y:125,neighbors:["raqqa","deir_ezzor","nineveh"]},
-  {id:"abu_kamal",name:"البوكمال",country:"SY",x:610,y:455,neighbors:["deir_ezzor","anbar"]},
 
-  {id:"anbar",name:"الأنبار",country:"IQ",x:710,y:420,neighbors:["abu_kamal","nineveh","salah_ad_din","baghdad","najaf","karbala"]},
+  {id:"anbar",name:"الأنبار",country:"IQ",x:710,y:420,neighbors:["deir_ezzor","nineveh","salah_ad_din","baghdad","najaf","karbala"]},
   {id:"nineveh",name:"نينوى",country:"IQ",x:690,y:135,neighbors:["hasakah","anbar","salah_ad_din","erbil","dohuk"]},
   {id:"dohuk",name:"دهوك",country:"IQ",x:790,y:65,neighbors:["nineveh","erbil"]},
   {id:"erbil",name:"أربيل",country:"IQ",x:845,y:120,neighbors:["dohuk","nineveh","kirkuk","sulaymaniyah"]},
