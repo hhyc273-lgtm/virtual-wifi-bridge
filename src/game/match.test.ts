@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMatch, buildForPlayer, recruitUnit, moveUnit, processGameTick } from "./match";
+import { createMatch, buildForPlayer, recruitUnit, moveUnit, processGameTick, mergeUnits, splitUnit } from "./match";
 
 function wealthy(state:any,playerId:string,gold:number){
   return {...state,economy:{...state.economy,players:{...state.economy.players,[playerId]:{...state.economy.players[playerId],gold}}}};
@@ -50,9 +50,9 @@ test("same-type battalions merge and split without losing total strength",()=>{
   const b=buildForPlayer(m,"p1","damascus","barracks",0);assert.equal(b.ok,true);if(!b.ok)return;m=b.state;
   for(let i=0;i<2;i++){const r=recruitUnit(m,"p1","damascus","soldier",0);assert.equal(r.ok,true);if(r.ok)m=r.state;}
   const ids=Object.values(m.units).map(u=>u.id);
-  const merged=(await import("./match")).mergeUnits(m,"p1",ids,1000);assert.equal(merged.ok,true);if(!merged.ok)return;
+  const merged=mergeUnits(m,"p1",ids,1000);assert.equal(merged.ok,true);if(!merged.ok)return;
   const battalion=Object.values(merged.state.units)[0];assert.equal(battalion.count,2);assert.equal(battalion.maxHp,30);assert.equal(battalion.damage,6);
-  const split=(await import("./match")).splitUnit(merged.state,"p1",battalion.id,2000);assert.equal(split.ok,true);if(!split.ok)return;
+  const split=splitUnit(merged.state,"p1",battalion.id,2000);assert.equal(split.ok,true);if(!split.ok)return;
   assert.equal(Object.keys(split.state.units).length,2);
   assert.equal(Object.values(split.state.units).reduce((n,u)=>n+u.maxHp,0),30);
   assert.equal(Object.values(split.state.units).reduce((n,u)=>n+u.damage,0),6);
