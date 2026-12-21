@@ -65,10 +65,9 @@ export function recruitUnit(state:MatchState,playerId:string,provinceId:string,t
   const stats=unitStats(type,level);
   if(!stats) return {ok:false,error:"INVALID_UNIT_LEVEL"};
   if(type!=="helicopter" && requestedLevel!==undefined && requestedLevel!==facility.level) return {ok:false,error:"UNIT_LEVEL_MATCHES_FACILITY"};
-  const economy=clone(state.economy);
-  if(economy.players[playerId].gold<stats.cost) return {ok:false,error:"INSUFFICIENT_GOLD"};
-  economy.players[playerId].gold-=stats.cost;
-  const next=clone(state); next.economy=economy;
+  const next=clone(state);
+  if(next.economy.players[playerId].gold<stats.cost) return {ok:false,error:"INSUFFICIENT_GOLD"};
+  next.economy.players[playerId].gold-=stats.cost;
   const id=crypto.randomUUID();
   next.units[id]={id,ownerId:playerId,provinceId,type,level:level as 1|2|3,count:1,hp:stats.hp,maxHp:stats.hp,damage:stats.damage,createdAt:now};
   return {ok:true,state:next};
