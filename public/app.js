@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id);
-let session=null,socket=null,match=null,provinceDefs=[],selectedProvinceId=null,selectedUnitId=null;
+let session=null,socket=null,match=null,provinceDefs=[],selectedProvinceId=null,selectedUnitId=null,actionMode=null;
 const buildingNames={gold_mine:"منجم ذهب",main_arms_factory:"مصنع أسلحة رئيسي",barracks:"ثكنة",war_airfield:"مطار حربي",hospital:"مستشفى"};
-const unitNames={soldier:"جندي",fighter:"مقاتلة",helicopter:"مروحية"};
+const unitNames={soldier:"جندي",scout:"كشّاف",tank:"دبابة",artillery:"مدفعية",fighter:"مقاتلة",helicopter:"مروحية"};
 function feedback(message,kind=""){ $("feedback").textContent=message;$("feedback").className="feedback "+kind; }
 function gameFeedback(message,kind=""){ $("gameMessage").textContent=message;$("gameMessage").className="feedback "+kind; }
 function playerName(){return $("playerName").value.trim()||"القائد";}
@@ -33,6 +33,8 @@ function renderMap(){
  });
 }
 function onProvinceClick(id){
+ if(actionMode==="retreat"&&selectedUnitId){send({type:"retreat",unitId:selectedUnitId,destinationProvinceId:id});actionMode=null;selectedUnitId=null;return;}
+ if(actionMode==="scout"&&selectedUnitId){send({type:"scout",unitId:selectedUnitId,targetProvinceId:id});actionMode=null;selectedUnitId=null;return;}
  if(selectedUnitId){const unit=match?.units?.find(u=>u.id===selectedUnitId);if(unit&&unit.provinceId!==id){send({type:"move",unitId:selectedUnitId,targetProvinceId:id});selectedUnitId=null;return;}}
  selectedProvinceId=id;selectedUnitId=null;renderGame();
 }
@@ -56,6 +58,8 @@ function renderGame(){
  units.forEach(u=>{const row=document.createElement("button");row.className="unit-row"+(selectedUnitId===u.id?" active":"");row.textContent=(u.ownerId===session.playerId?"قواتك: ":"قوات الخصم: ")+unitNames[u.type]+" ×"+(u.count||1)+" · "+Math.ceil(u.hp)+"/"+Math.ceil(u.maxHp)+" صحة";row.disabled=u.ownerId!==session.playerId;row.addEventListener("click",()=>{selectedUnitId=u.id;gameFeedback("تم اختيار الوحدة. اختر محافظة مجاورة على الخريطة للتحرك أو الهجوم.");renderGame();});$("unitList").append(row);});
  const actions=$("battalionActions");actions.replaceChildren();
  const selectedUnit=(match.units||[]).find(u=>u.id===selectedUnitId);
+ if(selectedUnit&&selectedUnit.ownerId===session.playerId&&match.battles?.some(b=>b.provinceId===selectedUnit.provinceId)){const retreat=document.createElement("button");retreat.className="tiny-button";retreat.textContent="انسحاب إلى محافظة صديقة";retreat.addEventListener("click",()=>{actionMode="retreat";gameFeedback("اختر على الخريطة أي محافظة تملكها لتكون وجهة الانسحاب.");});actions.append(retreat);}
+ if(selectedUnit&&selectedUnit.ownerId===session.playerId&&selectedUnit.type==="scout"){const scout=document.createElement("button");scout.className="tiny-button";scout.textContent="استطلاع محافظة";scout.addEventListener("click",()=>{actionMode="scout";gameFeedback("اختر محافظة ضمن مدى محافظتين لاستطلاعها.");});actions.append(scout);}
  if(selectedUnit&&selectedUnit.ownerId===session.playerId&&selectedUnit.count>=2){const split=document.createElement("button");split.className="tiny-button";split.textContent="تقسيم الكتيبة";split.addEventListener("click",()=>send({type:"split",unitId:selectedUnit.id}));actions.append(split);}
  if(selected&&selected.ownerId===session.playerId){const groups={};units.filter(u=>u.ownerId===session.playerId).forEach(u=>(groups[u.type]??=[]).push(u));Object.entries(groups).filter(([type,list])=>list.length>=2).forEach(([type,list])=>{const merge=document.createElement("button");merge.className="tiny-button";merge.textContent="دمج "+unitNames[type];merge.addEventListener("click",()=>send({type:"merge",unitIds:list.map(u=>u.id)}));actions.append(merge);});}
  renderMap();
