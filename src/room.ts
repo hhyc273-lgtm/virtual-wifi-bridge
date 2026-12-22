@@ -161,7 +161,7 @@ export class Room extends DurableObject<RoomEnv> {
       UNIT_LEVEL_MATCHES_FACILITY:"مستوى الوحدة يطابق مستوى المبنى.",UNIT_NOT_FOUND:"الوحدة غير موجودة.",NOT_UNIT_OWNER:"هذه الوحدة ليست لك.",
       SELECT_AT_LEAST_TWO_UNITS:"اختر وحدتين على الأقل للدمج.",UNITS_MUST_MATCH_TYPE_AND_PROVINCE:"يمكن دمج وحدات النوع نفسه الموجودة في المحافظة نفسها فقط.",BATTALION_TOO_SMALL_TO_SPLIT:"يجب أن تضم الكتيبة وحدتين على الأقل لتقسيمها.",
       UNIT_IN_BATTLE:"لا يمكن تحريك وحدة أثناء المعركة.",PROVINCES_NOT_CONNECTED:"لا يوجد اتصال بري مباشر بين المحافظات.",
-      AIRCRAFT_REQUIRES_DESTINATION_AIRFIELD:"تحتاج الطائرات إلى مطار حربي في المحافظة المستهدفة.",PROVINCE_ALREADY_IN_ENEMY_BATTLE:"المحافظة تخوض معركة بالفعل."
+      AIRCRAFT_REQUIRES_DESTINATION_AIRFIELD:"تحتاج الطائرات إلى مطار حربي في المحافظة المستهدفة.",AIRCRAFT_GROUNDED_BY_STORM:"العاصفة الشديدة تمنع تحرك الطائرات حتى تحسن الطقس.",PROVINCE_ALREADY_IN_ENEMY_BATTLE:"المحافظة تخوض معركة بالفعل."
     };
     return messages[error]??"تعذر تنفيذ الأمر.";
   }
