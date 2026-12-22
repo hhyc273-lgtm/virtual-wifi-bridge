@@ -230,8 +230,23 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
       if(next.weather==="storm"&&(unit.type==="fighter"||unit.type==="helicopter"))return 0.55;
       return 1;
     };
-    const attackDamage=attackers.reduce((sum,u)=>sum+(u.retreat?0:u.damage*(u.damagePenaltyUntil&&now<u.damagePenaltyUntil?0.8:1)*weatherMultiplier(u)),0);
-    const defenseDamage=defenders.reduce((sum,u)=>sum+(u.retreat?0:u.damage*(u.damagePenaltyUntil&&now<u.damagePenaltyUntil?0.8:1)*weatherMultiplier(u)),0);
+    const matchup=(attacker:UnitType,defender:UnitType):number=>{
+      if(attacker==="tank")return defender==="soldier"||defender==="scout"?1.3:defender==="artillery"?0.85:defender==="fighter"||defender==="helicopter"?0.55:1;
+      if(attacker==="artillery")return defender==="tank"?1.45:defender==="soldier"||defender==="scout"?1.15:defender==="fighter"||defender==="helicopter"?0.45:1;
+      if(attacker==="fighter")return defender==="fighter"||defender==="helicopter"?1.55:defender==="soldier"||defender==="scout"?0.55:0.7;
+      if(attacker==="helicopter")return defender==="soldier"||defender==="scout"||defender==="artillery"?1.35:defender==="tank"?0.8:defender==="fighter"?0.5:1;
+      if(attacker==="soldier")return defender==="scout"?1.2:1;
+      return 1;
+    };
+    const calculateDamage=(source:MilitaryUnit[],targets:MilitaryUnit[])=>source.reduce((sum,unit)=>{
+      if(unit.retreat)return sum;
+      const penalty=unit.damagePenaltyUntil&&now<unit.damagePenaltyUntil?0.8:1;
+      const targetComponents=targets.flatMap(target=>target.components);
+      const weighted=targetComponents.length?targetComponents.reduce((n,target)=>n+matchup(unit.type,target.type),0)/targetComponents.length:1;
+      return sum+unit.damage*penalty*weatherMultiplier(unit)*weighted;
+    },0);
+    const attackDamage=calculateDamage(attackers,defenders);
+    const defenseDamage=calculateDamage(defenders,attackers);
     const aliveDefenders=applyDamage(defenders,attackDamage);
     const aliveAttackers=applyDamage(attackers,defenseDamage);
     for(const u of defenders)if(u.hp<=0)delete next.units[u.id];
