@@ -2,7 +2,7 @@ const $=id=>document.getElementById(id);
 let session=null,socket=null,match=null,provinceDefs=[],selectedProvinceId=null,selectedUnitId=null,actionMode=null;
 const buildingNames={gold_mine:"منجم ذهب",main_arms_factory:"مصنع أسلحة رئيسي",barracks:"ثكنة",war_airfield:"مطار حربي",hospital:"مستشفى"};
 const unitNames={soldier:"جندي",scout:"كشّاف",tank:"دبابة",artillery:"مدفعية",fighter:"مقاتلة",helicopter:"مروحية"};
-const weatherInfo={sunny:["☀️","مشمس","الظروف طبيعية لجميع القوات."],rain:["🌧️","أمطار","تنخفض فعالية المدفعية بنسبة 25%."],dust:["🌫️","غبار","ينخفض مدى الاستطلاع إلى محافظة واحدة وتتراجع فعالية الطيران 20%."],fog:["🌁","ضباب","ينخفض مدى الاستطلاع إلى محافظة واحدة وتتراجع فعالية المدفعية 15%."],storm:["⛈️","عاصفة شديدة","يتوقف تحرك الطائرات وتنخفض فعاليتها القتالية 45%." ]};
+const weatherInfo={sunny:["☀️","طقس صافٍ","لا توجد تأثيرات على القوات."],rain:["🌧️","أمطار","تنخفض قوة المدفعية 25% بسبب صعوبة الرؤية والحركة."],dust:["🌫️","عاصفة غبارية","ينخفض مدى الاستطلاع لمحافظة واحدة وتتراجع قوة الطيران 20%."],fog:["🌁","ضباب","ينخفض مدى الاستطلاع لمحافظة واحدة وتتراجع قوة المدفعية 15%."],storm:["⛈️","عاصفة شديدة","تتوقف حركة الطائرات وتنخفض قوتها القتالية 45%."]};
 function feedback(message,kind=""){ $("feedback").textContent=message;$("feedback").className="feedback "+kind; }
 function gameFeedback(message,kind=""){ $("gameMessage").textContent=message;$("gameMessage").className="feedback "+kind; }
 function playerName(){return $("playerName").value.trim()||"القائد";}
@@ -14,6 +14,7 @@ socket.addEventListener("open",()=>{$("connectionText").textContent="متصل ب
 socket.addEventListener("message",event=>{let m;try{m=JSON.parse(event.data);}catch{return;}if(m.type==="room_updated")showRoom({...session,...m.room});if(m.type==="match_state"){match=m.match;renderGame();}if(m.type==="command_error")gameFeedback(m.message,"error");if(m.type==="game_notice")gameFeedback(m.message,"success");});
 socket.addEventListener("close",()=>{$("connectionText").textContent="انقطع اتصال الغرفة";$("connectionDot").parentElement.classList.remove("online");});}
 function send(command){if(!socket||socket.readyState!==WebSocket.OPEN)return gameFeedback("الاتصال بالخادم غير جاهز.","error");socket.send(JSON.stringify(command));}
+function updateWeatherTimer(){const left=Math.max(0,(Number(match?.nextWeatherChangeAt||Date.now())-Date.now()));const seconds=Math.ceil(left/1000);const timer=$("weatherTimer");if(timer)timer.textContent="يتغير بعد "+String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");}
 function renderMap(){
  const svg=$("warMap");svg.replaceChildren();if(!provinceDefs.length)return;
  const ns="http://www.w3.org/2000/svg",byId=Object.fromEntries(provinceDefs.map(p=>[p.id,p]));
@@ -21,8 +22,8 @@ function renderMap(){
  const defs=make("defs",{});
  const sea=make("linearGradient",{id:"landShade",x1:"0%",y1:"0%",x2:"100%",y2:"100%"});
  sea.append(make("stop",{offset:"0%","stop-color":"#526c50"}),make("stop",{offset:"100%","stop-color":"#263d30"}));defs.append(sea);svg.append(defs);
- svg.append(make("path",{d:"M276 88 L360 96 L420 128 L468 184 L520 250 L535 320 L500 390 L460 455 L420 520 L350 584 L285 570 L230 535 L185 480 L150 405 L132 330 L155 255 L190 190 L220 130 Z",class:"country-shape syria-shape"}));
- svg.append(make("path",{d:"M626 74 L720 42 L825 55 L910 92 L962 170 L978 270 L960 370 L982 470 L950 565 L888 635 L805 615 L730 580 L675 520 L640 440 L615 350 L600 255 L612 170 Z",class:"country-shape iraq-shape"}));
+ svg.append(make("path",{d:"M205 105 C245 82 305 76 356 91 L414 112 462 154 492 204 514 258 502 306 525 355 500 407 461 456 421 512 365 570 309 568 262 542 222 505 190 460 169 406 145 355 153 299 165 244 177 185 Z",class:"country-shape syria-shape"}));
+ svg.append(make("path",{d:"M612 75 C663 51 719 35 773 47 L838 54 900 81 948 129 970 191 964 253 978 318 960 378 979 443 955 509 925 566 877 625 820 615 771 589 720 559 684 515 654 464 635 406 617 349 602 287 594 224 603 160 Z",class:"country-shape iraq-shape"}));
  const countryA=make("text",{x:255,y:145,class:"country-label"});countryA.textContent="سوريا";svg.append(countryA);
  const countryB=make("text",{x:860,y:90,class:"country-label"});countryB.textContent="العراق";svg.append(countryB);
  const edgeSet=new Set();
@@ -50,7 +51,7 @@ function renderGame(){
  if(!match)return;$("gameView").classList.remove("hidden");
  $("gold").textContent=Number(match.me?.gold||0).toLocaleString("en-US");
  $("countryName").textContent=match.me?.country==="SY"?"قيادة سوريا":"قيادة العراق";
- const weather=weatherInfo[match.weather]||weatherInfo.sunny;$("weatherStatus").textContent=weather[0]+" "+weather[1];$("weatherStatus").title=weather[2];
+ const weather=weatherInfo[match.weather]||weatherInfo.sunny;$("weatherStatus").textContent=weather[0]+" "+weather[1];$("weatherStatus").title=weather[2];$("weatherStatus").parentElement.title=weather[2];$("mapPanel")?.setAttribute("data-weather",match.weather||"sunny");updateWeatherTimer();
  const p=match.provinces.find(x=>x.id===selectedProvinceId)||match.provinces.find(x=>x.id===match.me?.capitalProvinceId)||match.provinces.find(x=>x.ownerId===session.playerId);
  if(p)selectedProvinceId=p.id;
  const selected=match.provinces.find(x=>x.id===selectedProvinceId);
@@ -81,4 +82,5 @@ $("roomCode").addEventListener("input",e=>e.target.value=e.target.value.toUpperC
 $("buildButton").addEventListener("click",()=>{if(!selectedProvinceId)return gameFeedback("اختر محافظة أولاً.","error");send({type:"build",provinceId:selectedProvinceId,buildingType:$("buildingType").value});});
 $("recruitButton").addEventListener("click",()=>{if(!selectedProvinceId)return gameFeedback("اختر محافظة أولاً.","error");const choice=$("unitType").value;const v=choice==="helicopter2"?"helicopter":choice;send({type:"recruit",provinceId:selectedProvinceId,unitType:v,level:choice==="helicopter2"?2:choice==="helicopter"?1:undefined});});
 fetch("/api/map").then(r=>r.json()).then(d=>{provinceDefs=d.provinces||[];renderMap();}).catch(()=>{});
+setInterval(updateWeatherTimer,1000);
 fetch("/api/health").then(r=>r.json()).then(d=>{$("connectionText").textContent=d.ok?"الخدمة جاهزة":"الخدمة غير متاحة";$("connectionDot").parentElement.classList.toggle("online",!!d.ok);}).catch(()=>{$("connectionText").textContent="غير متصل بالخادم";});
