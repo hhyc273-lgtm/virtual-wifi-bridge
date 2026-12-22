@@ -11,6 +11,10 @@ export interface Battle {
   provinceId: string; attackerId: string; defenderId: string;
   startedAt: number; round: number;
 }
+export type WeatherType = "sunny" | "rain" | "dust" | "fog" | "storm";
+export const WEATHER_LABELS:Record<WeatherType,string>={sunny:"مشمس",rain:"أمطار",dust:"غبار",fog:"ضباب",storm:"عاصفة شديدة"};
+const WEATHER_TYPES:WeatherType[]=["sunny","rain","dust","fog","storm"];
+const WEATHER_INTERVAL=180000;
 export interface MatchState {
   players: Record<string,{id:string;name:string;country:Country}>;
   economy: EconomyState;
@@ -20,6 +24,8 @@ export interface MatchState {
   winnerId: string | null;
   lastTickAt: number;
   scoutedProvinces: Record<string,string[]>;
+  weather: WeatherType;
+  nextWeatherChangeAt: number;
 }
 export type GameActionResult = {ok:true;state:MatchState;message?:string}|{ok:false;error:string};
 
@@ -35,7 +41,7 @@ const clone = (s:MatchState):MatchState => ({
   ...s, players:Object.fromEntries(Object.entries(s.players).map(([k,v])=>[k,{...v}])),
   economy:{players:Object.fromEntries(Object.entries(s.economy.players).map(([k,v])=>[k,{...v}])),provinces:Object.fromEntries(Object.entries(s.economy.provinces).map(([k,v])=>[k,{...v,buildings:v.buildings.map(b=>({...b}))}]))},
   units:Object.fromEntries(Object.entries(s.units).map(([k,v])=>[k,{...v,components:(v.components??Array.from({length:Math.max(1,v.count??1)},()=>({type:v.type,level:v.level,hp:v.hp/Math.max(1,v.count??1),maxHp:v.maxHp/Math.max(1,v.count??1),damage:v.damage/Math.max(1,v.count??1)}))).map(component=>({...component}))}])),
-  battles:Object.fromEntries(Object.entries(s.battles).map(([k,v])=>[k,{...v}])), scoutedProvinces:Object.fromEntries(Object.entries(s.scoutedProvinces??{}).map(([k,v])=>[k,[...v]]))
+  battles:Object.fromEntries(Object.entries(s.battles).map(([k,v])=>[k,{...v}])), scoutedProvinces:Object.fromEntries(Object.entries(s.scoutedProvinces??{}).map(([k,v])=>[k,[...v]])), weather:s.weather??"sunny", nextWeatherChangeAt:s.nextWeatherChangeAt??s.lastTickAt+WEATHER_INTERVAL
 });
 export function createMatch(playerA:{id:string;name:string},playerB:{id:string;name:string},now:number):MatchState {
   const players:MatchState["players"] = {
@@ -43,7 +49,7 @@ export function createMatch(playerA:{id:string;name:string},playerB:{id:string;n
   };
   const owners:Record<string,string>={};
   for(const p of PROVINCES) owners[p.id]=players[Object.keys(players).find(id=>players[id].country===p.country)!].id;
-  return {players,economy:createEconomy([playerA.id,playerB.id],owners),units:{},battles:{},scoutedProvinces:{[playerA.id]:[],[playerB.id]:[]},startedAt:now,winnerId:null,lastTickAt:now};
+  return {players,economy:createEconomy([playerA.id,playerB.id],owners),units:{},battles:{},scoutedProvinces:{[playerA.id]:[],[playerB.id]:[]},weather:"sunny",nextWeatherChangeAt:now+WEATHER_INTERVAL,startedAt:now,winnerId:null,lastTickAt:now};
 }
 export function buildForPlayer(state:MatchState,playerId:string,provinceId:string,type:BuildingType,now:number):GameActionResult {
   const r=buildBuilding(state.economy,playerId,provinceId,type,now);
@@ -119,6 +125,7 @@ export function moveUnit(state:MatchState,playerId:string,unitId:string,targetPr
   if(state.battles[unit.provinceId] || unit.retreat) return {ok:false,error:"UNIT_IN_BATTLE"};
   if(!PROVINCE_BY_ID[unit.provinceId].neighbors.includes(targetProvinceId)) return {ok:false,error:"PROVINCES_NOT_CONNECTED"};
   if(["fighter","helicopter"].includes(unit.type) && !target.buildings.some(b=>b.type==="war_airfield")) return {ok:false,error:"AIRCRAFT_REQUIRES_DESTINATION_AIRFIELD"};
+  if(["fighter","helicopter"].includes(unit.type)&&state.weather==="storm")return {ok:false,error:"AIRCRAFT_GROUNDED_BY_STORM"};
   const next=clone(state); const moving=next.units[unitId]; const destinationOwner=target.ownerId;
   const enemyUnits=Object.values(next.units).filter(u=>u.provinceId===targetProvinceId && u.ownerId!==playerId);
   const battle=next.battles[targetProvinceId];
@@ -167,7 +174,10 @@ export function scoutProvince(state:MatchState,playerId:string,unitId:string,tar
   if(!target)return {ok:false,error:"PROVINCE_NOT_FOUND"};
   const origin=PROVINCE_BY_ID[unit.provinceId];
   const inRange=origin.neighbors.includes(targetProvinceId)||origin.neighbors.some(id=>PROVINCE_BY_ID[id]?.neighbors.includes(targetProvinceId));
-  if(!inRange)return {ok:false,error:"SCOUT_TARGET_OUT_OF_RANGE"};
+  const effectiveRange=state.weather==="fog"||state.weather==="dust"?1:2;
+  const distanceTwo=origin.neighbors.includes(targetProvinceId)||origin.neighbors.some(id=>PROVINCE_BY_ID[id]?.neighbors.includes(targetProvinceId));
+  const distanceOne=origin.neighbors.includes(targetProvinceId);
+  if(!(effectiveRange===1?distanceOne:distanceTwo))return {ok:false,error:"SCOUT_TARGET_OUT_OF_RANGE"};
   const next=clone(state),known=next.scoutedProvinces[playerId]??[];
   if(!known.includes(targetProvinceId))known.push(targetProvinceId);
   next.scoutedProvinces[playerId]=known;
@@ -195,6 +205,7 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
   const prod=processGoldProduction(state.economy,now);
   if(!prod.ok) return {ok:false,error:prod.error};
   const next=clone(state); next.economy=prod.state; next.lastTickAt=now;
+  if(now>=next.nextWeatherChangeAt){const periods=Math.floor((now-next.nextWeatherChangeAt)/WEATHER_INTERVAL)+1;let weather=next.weather;for(let i=0;i<periods;i++){const choices=WEATHER_TYPES.filter(item=>item!==weather);weather=choices[Math.floor(Math.random()*choices.length)];}next.weather=weather;next.nextWeatherChangeAt+=periods*WEATHER_INTERVAL;}
   // Hospitals treat every friendly damaged unit in their province on their own 30-second timer.
   for(const province of Object.values(next.economy.provinces)){
     for(const hospital of province.buildings.filter(b=>b.type==="hospital")){
@@ -213,8 +224,15 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
     const defenders=Object.values(next.units).filter(u=>u.provinceId===provinceId&&u.ownerId===battle.defenderId);
     if(!attackers.length){delete next.battles[provinceId];continue;}
     if(!defenders.length){next.economy.provinces[provinceId].ownerId=battle.attackerId;delete next.battles[provinceId];continue;}
-    const attackDamage=attackers.reduce((sum,u)=>sum+(u.retreat?0:u.damage*(u.damagePenaltyUntil&&now<u.damagePenaltyUntil?0.8:1)),0);
-    const defenseDamage=defenders.reduce((sum,u)=>sum+(u.retreat?0:u.damage*(u.damagePenaltyUntil&&now<u.damagePenaltyUntil?0.8:1)),0);
+    const weatherMultiplier=(unit:MilitaryUnit)=>{
+      if(next.weather==="rain"&&unit.type==="artillery")return 0.75;
+      if(next.weather==="fog"&&unit.type==="artillery")return 0.85;
+      if(next.weather==="dust"&&(unit.type==="fighter"||unit.type==="helicopter"))return 0.8;
+      if(next.weather==="storm"&&(unit.type==="fighter"||unit.type==="helicopter"))return 0.55;
+      return 1;
+    };
+    const attackDamage=attackers.reduce((sum,u)=>sum+(u.retreat?0:u.damage*(u.damagePenaltyUntil&&now<u.damagePenaltyUntil?0.8:1)*weatherMultiplier(u)),0);
+    const defenseDamage=defenders.reduce((sum,u)=>sum+(u.retreat?0:u.damage*(u.damagePenaltyUntil&&now<u.damagePenaltyUntil?0.8:1)*weatherMultiplier(u)),0);
     const aliveDefenders=applyDamage(defenders,attackDamage);
     const aliveAttackers=applyDamage(attackers,defenseDamage);
     for(const u of defenders)if(u.hp<=0)delete next.units[u.id];
@@ -234,6 +252,7 @@ export function publicMatch(state:MatchState,viewerId:string) {
     provinces:Object.values(state.economy.provinces).map(p=>({id:p.id,name:PROVINCE_BY_ID[p.id].name,country:PROVINCE_BY_ID[p.id].country,ownerId:p.ownerId,buildings:p.ownerId===viewerId||known.has(p.id)?p.buildings:[],intelKnown:p.ownerId===viewerId||known.has(p.id)})),
     units:Object.values(state.units).filter(u=>u.ownerId===viewerId||!!state.battles[u.provinceId]||known.has(u.provinceId)),
     battles:Object.values(state.battles),
+    weather:state.weather??"sunny",nextWeatherChangeAt:state.nextWeatherChangeAt??state.lastTickAt+WEATHER_INTERVAL,
     me:{...state.economy.players[viewerId],country:state.players[viewerId]?.country,capitalProvinceId:state.players[viewerId]?CAPITAL_PROVINCE[state.players[viewerId].country]:undefined},
     winnerId:state.winnerId,startedAt:state.startedAt
   };
