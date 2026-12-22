@@ -31,3 +31,24 @@
 .map-foot{line-height:1.7}
 @media(max-width:850px){.head-status{width:100%;justify-content:space-between}.weather-chip{font-size:11px;padding:8px}.resources{flex:1;justify-content:space-between}#warMap{min-height:300px}}
 @media(max-width:520px){#warMap{min-height:240px}.province-label{font-size:15px}.country-label{font-size:29px}}
+
+/* Calm, readable field command interface */
+.weather-chip{display:grid;gap:3px;min-width:132px}
+.weather-chip small{font-size:10px;color:#aebba8;direction:rtl}
+.control-hint{margin:6px 0 0;color:#91a18e;font-size:10px;line-height:1.7}
+.map-toolbar{background:#17251d}
+#warMap{background:radial-gradient(ellipse at 48% 44%,#526b4b 0%,#304735 46%,#17281f 100%);touch-action:pan-y}
+.country-shape{stroke-width:2.2;opacity:.92}
+.syria-shape{fill:#526b4a;stroke:#9aab83}
+.iraq-shape{fill:#405d49;stroke:#8ea77e}
+.country-label{fill:#e1e7d6;opacity:.24;font-size:31px;letter-spacing:2px}
+.map-edge{stroke:#d4ddc6;stroke-opacity:.2;stroke-width:1.25;stroke-dasharray:2 5}
+.province-node circle:first-child{r:11;stroke-width:1.8}
+.province-node.selected circle:first-child{r:14;stroke-width:3}
+.province-label{font-size:13px;stroke-width:4px}
+.unit-count{fill:#e6c77f;stroke:#4a3c20;stroke-width:1.2}
+.map-panel[data-weather="rain"] #warMap{background:linear-gradient(#344a4c66,#344a4c66),radial-gradient(ellipse at 48% 44%,#526b4b,#17281f)}
+.map-panel[data-weather="dust"] #warMap{background:linear-gradient(#9b875044,#9b875044),radial-gradient(ellipse at 48% 44%,#526b4b,#17281f)}
+.map-panel[data-weather="fog"] #warMap{background:linear-gradient(#aab7ad55,#aab7ad55),radial-gradient(ellipse at 48% 44%,#526b4b,#17281f)}
+.map-panel[data-weather="storm"] #warMap{background:linear-gradient(#26313b88,#26313b88),radial-gradient(ellipse at 48% 44%,#526b4b,#17281f)}
+@media(max-width:520px){.weather-chip{min-width:0}.weather-chip small{font-size:9px}.province-label{font-size:14px}}
