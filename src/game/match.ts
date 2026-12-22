@@ -4,7 +4,7 @@ import { PROVINCES, PROVINCE_BY_ID, CAPITAL_PROVINCE, type Country } from "./map
 export type UnitType = "soldier" | "scout" | "tank" | "artillery" | "fighter" | "helicopter";
 export interface UnitComponent { type:UnitType; level:1|2|3; hp:number; maxHp:number; damage:number; }
 export interface MilitaryUnit {
-  id: string; ownerId: string; provinceId: string; type: UnitType;
+  id: string; ownerId: string; provinceId: string; type: UnitType; name?:string;
   level: 1 | 2 | 3; count:number; hp: number; maxHp: number; damage: number; components:UnitComponent[]; createdAt: number; retreat?:{destinationProvinceId:string;endsAt:number}; damagePenaltyUntil?:number;
 }
 export interface Battle {
@@ -116,6 +116,15 @@ export function splitUnit(state:MatchState,playerId:string,unitId:string,now:num
   Object.assign(source,first);
   next.units[newId]={...source,id:newId,...second,createdAt:now};
   return {ok:true,state:next,message:"تم تقسيم الكتيبة إلى وحدتين."};
+}
+export function renameBattalion(state:MatchState,playerId:string,unitId:string,name:string):GameActionResult {
+  const unit=state.units[unitId];
+  if(!unit)return {ok:false,error:"UNIT_NOT_FOUND"};
+  if(unit.ownerId!==playerId)return {ok:false,error:"NOT_UNIT_OWNER"};
+  const clean=name.trim().replace(/\\s+/g," ");
+  if(clean.length<2||clean.length>24)return {ok:false,error:"INVALID_BATTALION_NAME"};
+  const next=clone(state);next.units[unitId].name=clean;
+  return {ok:true,state:next,message:"تم تحديث اسم الكتيبة."};
 }
 export function moveUnit(state:MatchState,playerId:string,unitId:string,targetProvinceId:string,now:number):GameActionResult {
   const unit=state.units[unitId], target=state.economy.provinces[targetProvinceId];
