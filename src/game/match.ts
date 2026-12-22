@@ -161,7 +161,9 @@ export function retreatUnit(state:MatchState,playerId:string,unitId:string,desti
   const unit=state.units[unitId],destination=state.economy.provinces[destinationProvinceId];
   if(!unit)return {ok:false,error:"UNIT_NOT_FOUND"};
   if(unit.ownerId!==playerId)return {ok:false,error:"NOT_UNIT_OWNER"};
-  if(!state.battles[unit.provinceId])return {ok:false,error:"UNIT_NOT_IN_BATTLE"};
+  const battle=state.battles[unit.provinceId];
+  if(!battle)return {ok:false,error:"UNIT_NOT_IN_BATTLE"};
+  if(battle.defenderId!==playerId)return {ok:false,error:"ONLY_DEFENDER_CAN_RETREAT"};
   if(unit.retreat)return {ok:false,error:"UNIT_ALREADY_RETREATING"};
   if(!destination)return {ok:false,error:"PROVINCE_NOT_FOUND"};
   if(destination.ownerId!==playerId)return {ok:false,error:"RETREAT_DESTINATION_NOT_FRIENDLY"};
