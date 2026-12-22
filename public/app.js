@@ -16,12 +16,12 @@ socket.addEventListener("message",event=>{let m;try{m=JSON.parse(event.data);}ca
 socket.addEventListener("close",()=>{$("connectionText").textContent="انقطع اتصال الغرفة";$("connectionDot").parentElement.classList.remove("online");});}
 function send(command){if(!socket||socket.readyState!==WebSocket.OPEN)return gameFeedback("الاتصال بالخادم غير جاهز.","error");socket.send(JSON.stringify(command));}
 function updateWeatherTimer(){const left=Math.max(0,(Number(match?.nextWeatherChangeAt||Date.now())-Date.now()));const seconds=Math.ceil(left/1000);const timer=$("weatherTimer");if(timer)timer.textContent="يتغير بعد "+String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");}
-let mapPointers=new Map(),pinchStart=null;
+let mapPointers=new Map(),pinchStart=null,lastMapGestureAt=0;
 function svgPoint(svg,p){const r=svg.getBoundingClientRect();const vb=svg.viewBox.baseVal;return{x:vb.x+(p.x-r.left)/r.width*vb.width,y:vb.y+(p.y-r.top)/r.height*vb.height};}
 function setupMapGestures(){
  const svg=$("warMap");if(!svg||svg.dataset.gesturesReady)return;svg.dataset.gesturesReady="1";
  const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
- svg.addEventListener("pointerdown",e=>{try{svg.setPointerCapture(e.pointerId);}catch{}mapPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(mapPointers.size===2){const pts=[...mapPointers.values()];const vb=svg.viewBox.baseVal;pinchStart={distance:distance(pts[0],pts[1]),view:{x:vb.x,y:vb.y,width:vb.width,height:vb.height},mid:{x:(pts[0].x+pts[1].x)/2,y:(pts[0].y+pts[1].y)/2}};e.preventDefault();}});
+ svg.addEventListener("pointerdown",e=>{try{svg.setPointerCapture(e.pointerId);}catch{}mapPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(mapPointers.size===2){lastMapGestureAt=Date.now();const pts=[...mapPointers.values()];const vb=svg.viewBox.baseVal;pinchStart={distance:distance(pts[0],pts[1]),view:{x:vb.x,y:vb.y,width:vb.width,height:vb.height},mid:{x:(pts[0].x+pts[1].x)/2,y:(pts[0].y+pts[1].y)/2}};e.preventDefault();}});
  svg.addEventListener("pointermove",e=>{if(!mapPointers.has(e.pointerId))return;mapPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(mapPointers.size<2||!pinchStart)return;e.preventDefault();const pts=[...mapPointers.values()],d=distance(pts[0],pts[1]);if(!d)return;const rect=svg.getBoundingClientRect(),start=pinchStart.view;const scale=Math.max(.62,Math.min(2.2,pinchStart.distance/d));const width=Math.max(455,Math.min(1613,start.width*scale)),height=start.height*(width/start.width);const mid={x:(pts[0].x+pts[1].x)/2,y:(pts[0].y+pts[1].y)/2};const anchorX=start.x+(pinchStart.mid.x-rect.left)/rect.width*start.width;const anchorY=start.y+(pinchStart.mid.y-rect.top)/rect.height*start.height;const x=anchorX-(mid.x-rect.left)/rect.width*width;const y=anchorY-(mid.y-rect.top)/rect.height*height;svg.setAttribute("viewBox",x+" "+y+" "+width+" "+height);mapZoom=1000/width;});
  const end=e=>{mapPointers.delete(e.pointerId);if(mapPointers.size<2)pinchStart=null;};svg.addEventListener("pointerup",end);svg.addEventListener("pointercancel",end);svg.addEventListener("pointerleave",e=>{if(e.buttons===0)end(e);});
 }
@@ -49,7 +49,7 @@ function renderMap(){
   if(unitCount)group.append(make("circle",{cx:p.x+15,cy:p.y-15,r:9,class:"unit-count"}));
   if(unitCount){const t=make("text",{x:p.x+15,y:p.y-11,class:"unit-count-text"});t.textContent=String(unitCount);group.append(t);}
   const label=make("text",{x:p.x,y:p.y+29,class:"province-label"});label.textContent=p.name;group.append(label);
-  group.addEventListener("click",()=>onProvinceClick(p.id));svg.append(group);
+  group.addEventListener("click",event=>{if(Date.now()-lastMapGestureAt<500){event.preventDefault();event.stopPropagation();return;}onProvinceClick(p.id);});svg.append(group);
  });
 }
 function onProvinceClick(id){
