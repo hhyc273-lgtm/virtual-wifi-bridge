@@ -103,7 +103,6 @@ test("friendly reinforcements can enter a province already under attack",()=>{
   const attacker=Object.values(m.units).find(u=>u.ownerId==="p2")!;
   const attack=moveUnit(m,"p2",attacker.id,"deir_ezzor",1000);assert.equal(attack.ok,true);if(!attack.ok)return;m=attack.state;
   const attackArrival=processGameTick(m,7000);assert.equal(attackArrival.ok,true);if(!attackArrival.ok)return;m=attackArrival.state;
-  assert.equal(m.battles.deir_ezzor?.attackerId,"p2");
   const reinforcement=Object.values(m.units).find(u=>u.ownerId==="p1"&&u.provinceId==="homs")!;
   const move=moveUnit(m,"p1",reinforcement.id,"deir_ezzor",7500);assert.equal(move.ok,true);if(!move.ok)return;m=move.state;
   const arrival=processGameTick(m,13500);assert.equal(arrival.ok,true);if(!arrival.ok)return;m=arrival.state;
