@@ -16,7 +16,15 @@ socket.addEventListener("message",event=>{let m;try{m=JSON.parse(event.data);}ca
 socket.addEventListener("close",()=>{$("connectionText").textContent="انقطع اتصال الغرفة";$("connectionDot").parentElement.classList.remove("online");});}
 function send(command){if(!socket||socket.readyState!==WebSocket.OPEN)return gameFeedback("الاتصال بالخادم غير جاهز.","error");socket.send(JSON.stringify(command));}
 function updateWeatherTimer(){const left=Math.max(0,(Number(match?.nextWeatherChangeAt||Date.now())-Date.now()));const seconds=Math.ceil(left/1000);const timer=$("weatherTimer");if(timer)timer.textContent="يتغير بعد "+String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");}
-function setMapZoom(next){mapZoom=Math.max(0.85,Math.min(1.8,next));const svg=$("warMap");const width=1000/mapZoom,height=680/mapZoom;svg.setAttribute("viewBox",((1000-width)/2)+" "+((680-height)/2)+" "+width+" "+height);}
+let mapPointers=new Map(),pinchStart=null;
+function svgPoint(svg,p){const r=svg.getBoundingClientRect();const vb=svg.viewBox.baseVal;return{x:vb.x+(p.x-r.left)/r.width*vb.width,y:vb.y+(p.y-r.top)/r.height*vb.height};}
+function setupMapGestures(){
+ const svg=$("warMap");if(!svg||svg.dataset.gesturesReady)return;svg.dataset.gesturesReady="1";
+ const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+ svg.addEventListener("pointerdown",e=>{mapPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(mapPointers.size===2){const pts=[...mapPointers.values()];const vb=svg.viewBox.baseVal;pinchStart={distance:distance(pts[0],pts[1]),view:{x:vb.x,y:vb.y,width:vb.width,height:vb.height},mid:{x:(pts[0].x+pts[1].x)/2,y:(pts[0].y+pts[1].y)/2}};e.preventDefault();}});
+ svg.addEventListener("pointermove",e=>{if(!mapPointers.has(e.pointerId))return;mapPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(mapPointers.size<2||!pinchStart)return;e.preventDefault();const pts=[...mapPointers.values()],d=distance(pts[0],pts[1]);if(!d)return;const rect=svg.getBoundingClientRect(),start=pinchStart.view,scale=Math.max(.62,Math.min(2.2,pinchStart.distance/d));const width=Math.max(455,Math.min(1613,start.width*scale)),height=width*.68;const mid={x:(pts[0].x+pts[1].x)/2,y:(pts[0].y+pts[1].y)/2};const shiftX=(mid.x-pinchStart.mid.x)/rect.width*start.width,shiftY=(mid.y-pinchStart.mid.y)/rect.height*start.height;const ratio=width/start.width;const anchorX=start.x+start.width/2,anchorY=start.y+start.height/2;const x=anchorX+(pinchStart.mid.x-rect.left)/rect.width*start.width-(pinchStart.mid.x-rect.left)/rect.width*width+shiftX;const y=anchorY+(pinchStart.mid.y-rect.top)/rect.height*start.height-(pinchStart.mid.y-rect.top)/rect.height*height+shiftY;svg.setAttribute("viewBox",x+" "+y+" "+width+" "+height);mapZoom=1000/width;});
+ const end=e=>{mapPointers.delete(e.pointerId);if(mapPointers.size<2)pinchStart=null;};svg.addEventListener("pointerup",end);svg.addEventListener("pointercancel",end);svg.addEventListener("pointerleave",e=>{if(e.buttons===0)end(e);});
+}
 function renderMap(){
  const svg=$("warMap");svg.replaceChildren();if(!provinceDefs.length)return;
  const ns="http://www.w3.org/2000/svg",byId=Object.fromEntries(provinceDefs.map(p=>[p.id,p]));
@@ -86,8 +94,6 @@ $("roomCode").addEventListener("input",e=>e.target.value=e.target.value.toUpperC
 $("buildButton").addEventListener("click",()=>{if(!selectedProvinceId)return gameFeedback("اختر محافظة أولاً.","error");send({type:"build",provinceId:selectedProvinceId,buildingType:$("buildingType").value});});
 $("recruitButton").addEventListener("click",()=>{if(!selectedProvinceId)return gameFeedback("اختر محافظة أولاً.","error");const choice=$("unitType").value;const v=choice==="helicopter2"?"helicopter":choice;send({type:"recruit",provinceId:selectedProvinceId,unitType:v,level:choice==="helicopter2"?2:choice==="helicopter"?1:undefined});});
 fetch("/api/map").then(r=>r.json()).then(d=>{provinceDefs=d.provinces||[];renderMap();}).catch(()=>{});
-$("mapZoomIn")?.addEventListener("click",()=>setMapZoom(mapZoom+0.15));
-$("mapZoomOut")?.addEventListener("click",()=>setMapZoom(mapZoom-0.15));
-$("mapZoomReset")?.addEventListener("click",()=>setMapZoom(1));
+setupMapGestures();
 setInterval(updateWeatherTimer,1000);
 fetch("/api/health").then(r=>r.json()).then(d=>{$("connectionText").textContent=d.ok?"الخدمة جاهزة":"الخدمة غير متاحة";$("connectionDot").parentElement.classList.toggle("online",!!d.ok);}).catch(()=>{$("connectionText").textContent="غير متصل بالخادم";});
