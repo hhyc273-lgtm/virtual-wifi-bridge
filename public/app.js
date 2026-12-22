@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-let session=null,socket=null,match=null,provinceDefs=[],selectedProvinceId=null,selectedUnitId=null,actionMode=null;
+let session=null,socket=null,match=null,provinceDefs=[],selectedProvinceId=null,selectedUnitId=null,actionMode=null,mapZoom=1;
 const buildingNames={gold_mine:"منجم ذهب",main_arms_factory:"مصنع أسلحة رئيسي",barracks:"ثكنة",war_airfield:"مطار حربي",hospital:"مستشفى"};
 const unitNames={soldier:"جندي",scout:"كشّاف",tank:"دبابة",artillery:"مدفعية",fighter:"مقاتلة",helicopter:"مروحية"};
 const weatherInfo={sunny:["☀️","طقس صافٍ","لا توجد تأثيرات على القوات."],rain:["🌧️","أمطار","تنخفض قوة المدفعية 25% بسبب صعوبة الرؤية والحركة."],dust:["🌫️","عاصفة غبارية","ينخفض مدى الاستطلاع لمحافظة واحدة وتتراجع قوة الطيران 20%."],fog:["🌁","ضباب","ينخفض مدى الاستطلاع لمحافظة واحدة وتتراجع قوة المدفعية 15%."],storm:["⛈️","عاصفة شديدة","تتوقف حركة الطائرات وتنخفض قوتها القتالية 45%."]};
@@ -15,6 +15,7 @@ socket.addEventListener("message",event=>{let m;try{m=JSON.parse(event.data);}ca
 socket.addEventListener("close",()=>{$("connectionText").textContent="انقطع اتصال الغرفة";$("connectionDot").parentElement.classList.remove("online");});}
 function send(command){if(!socket||socket.readyState!==WebSocket.OPEN)return gameFeedback("الاتصال بالخادم غير جاهز.","error");socket.send(JSON.stringify(command));}
 function updateWeatherTimer(){const left=Math.max(0,(Number(match?.nextWeatherChangeAt||Date.now())-Date.now()));const seconds=Math.ceil(left/1000);const timer=$("weatherTimer");if(timer)timer.textContent="يتغير بعد "+String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");}
+function setMapZoom(next){mapZoom=Math.max(0.85,Math.min(1.8,next));const svg=$("warMap");const width=1000/mapZoom,height=680/mapZoom;svg.setAttribute("viewBox",((1000-width)/2)+" "+((680-height)/2)+" "+width+" "+height);}
 function renderMap(){
  const svg=$("warMap");svg.replaceChildren();if(!provinceDefs.length)return;
  const ns="http://www.w3.org/2000/svg",byId=Object.fromEntries(provinceDefs.map(p=>[p.id,p]));
@@ -83,5 +84,8 @@ $("roomCode").addEventListener("input",e=>e.target.value=e.target.value.toUpperC
 $("buildButton").addEventListener("click",()=>{if(!selectedProvinceId)return gameFeedback("اختر محافظة أولاً.","error");send({type:"build",provinceId:selectedProvinceId,buildingType:$("buildingType").value});});
 $("recruitButton").addEventListener("click",()=>{if(!selectedProvinceId)return gameFeedback("اختر محافظة أولاً.","error");const choice=$("unitType").value;const v=choice==="helicopter2"?"helicopter":choice;send({type:"recruit",provinceId:selectedProvinceId,unitType:v,level:choice==="helicopter2"?2:choice==="helicopter"?1:undefined});});
 fetch("/api/map").then(r=>r.json()).then(d=>{provinceDefs=d.provinces||[];renderMap();}).catch(()=>{});
+$("mapZoomIn")?.addEventListener("click",()=>setMapZoom(mapZoom+0.15));
+$("mapZoomOut")?.addEventListener("click",()=>setMapZoom(mapZoom-0.15));
+$("mapZoomReset")?.addEventListener("click",()=>setMapZoom(1));
 setInterval(updateWeatherTimer,1000);
 fetch("/api/health").then(r=>r.json()).then(d=>{$("connectionText").textContent=d.ok?"الخدمة جاهزة":"الخدمة غير متاحة";$("connectionDot").parentElement.classList.toggle("online",!!d.ok);}).catch(()=>{$("connectionText").textContent="غير متصل بالخادم";});
