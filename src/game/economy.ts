@@ -61,7 +61,8 @@ const UPGRADE_COST: Partial<Record<BuildingType, Record<number, number>>> = {
   gold_mine: { 2: 2000, 3: 2500 },
   barracks: { 2: 2000, 3: 3000 },
   war_airfield: { 2: 3000, 3: 6000 },
-  hospital: { 2: 3500, 3: 5000 }
+  hospital: { 2: 3500, 3: 5000 },
+  main_arms_factory: { 2: 3500, 3: 5000 }
 };
 
 const GOLD_PRODUCTION: Record<number, { amount: number; everyMs: number }> = {
@@ -145,7 +146,6 @@ export function upgradeBuilding(
   if (province.ownerId !== playerId) return { ok: false, error: "NOT_PROVINCE_OWNER" };
   const building = province.buildings.find(item => item.id === buildingId);
   if (!building) return { ok: false, error: "BUILDING_NOT_FOUND" };
-  if (building.type === "main_arms_factory") return { ok: false, error: "BUILDING_NOT_UPGRADEABLE" };
   if (building.level >= 3) return { ok: false, error: "MAX_LEVEL_REACHED" };
 
   const nextLevel = building.level + 1;
