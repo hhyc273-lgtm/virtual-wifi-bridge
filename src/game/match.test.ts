@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMatch, buildForPlayer, upgradeForPlayer, recruitUnit, moveUnit, processGameTick, mergeUnits, splitUnit, publicMatch, retreatUnit, scoutProvince } from "./match";
+import { createMatch, buildForPlayer, upgradeForPlayer, recruitUnit, moveUnit, processGameTick, mergeUnits, splitUnit, publicMatch, retreatUnit, scoutProvince, renameBattalion } from "./match";
 
 function wealthy(state:any,playerId:string,gold:number){
   return {...state,economy:{...state.economy,players:{...state.economy.players,[playerId]:{...state.economy.players[playerId],gold}}}};
