@@ -38,7 +38,7 @@ function cloneState(state) {
     provinces: Object.fromEntries(
       Object.entries(state.provinces).map(([id, province]) => [
         id,
-        { ...province, buildings: province.buildings.map((building) => ({ ...building })) }
+        { ...province, buildings: province.buildings.map((building) => ({ ...building, maxHp: building.maxHp ?? 100, hp: building.hp ?? building.maxHp ?? 100 })) }
       ])
     )
   };
@@ -67,7 +67,9 @@ function buildBuilding(state, playerId, provinceId, type, now) {
     level: 1,
     createdAt: now,
     lastProductionAt: now,
-    lastHealAt: now
+    lastHealAt: now,
+    hp: 100,
+    maxHp: 100
   });
   return { ok: true, state: next };
 }
@@ -92,6 +94,37 @@ function upgradeBuilding(state, playerId, provinceId, buildingId, now) {
   nextBuilding.lastProductionAt = now;
   nextBuilding.lastHealAt = now;
   return { ok: true, state: next };
+}
+function repairBuilding(state, playerId, provinceId, buildingId) {
+  const player = state.players[playerId];
+  if (!player) return { ok: false, error: "PLAYER_NOT_FOUND" };
+  const province = state.provinces[provinceId];
+  if (!province) return { ok: false, error: "PROVINCE_NOT_FOUND" };
+  if (province.ownerId !== playerId) return { ok: false, error: "NOT_PROVINCE_OWNER" };
+  const building = province.buildings.find((item) => item.id === buildingId);
+  if (!building) return { ok: false, error: "BUILDING_NOT_FOUND" };
+  const maxHp = building.maxHp ?? 100;
+  const hp = building.hp ?? maxHp;
+  if (hp >= maxHp) return { ok: false, error: "BUILDING_NOT_DAMAGED" };
+  if (player.gold < 1e3) return { ok: false, error: "INSUFFICIENT_GOLD" };
+  const next = cloneState(state);
+  next.players[playerId].gold -= 1e3;
+  const target = next.provinces[provinceId].buildings.find((item) => item.id === buildingId);
+  target.maxHp = maxHp;
+  target.hp = maxHp;
+  return { ok: true, state: next };
+}
+function demolishBuilding(state, playerId, provinceId, buildingId) {
+  const player = state.players[playerId];
+  if (!player) return { ok: false, error: "PLAYER_NOT_FOUND" };
+  const province = state.provinces[provinceId];
+  if (!province) return { ok: false, error: "PROVINCE_NOT_FOUND" };
+  if (province.ownerId !== playerId) return { ok: false, error: "NOT_PROVINCE_OWNER" };
+  if (!province.buildings.some((item) => item.id === buildingId)) return { ok: false, error: "BUILDING_NOT_FOUND" };
+  const next = cloneState(state);
+  next.provinces[provinceId].buildings = next.provinces[provinceId].buildings.filter((item) => item.id !== buildingId);
+  next.players[playerId].gold += 500;
+  return { ok: true, state: next, message: "\u062A\u0645 \u0647\u062F\u0645 \u0627\u0644\u0645\u0628\u0646\u0649 \u0648\u0627\u0633\u062A\u0631\u062F\u0627\u062F 500 \u0639\u0645\u0644\u0629." };
 }
 function processGoldProduction(state, now) {
   if (!Number.isFinite(now) || now < 0) return { ok: false, error: "INVALID_TIME" };
@@ -165,7 +198,7 @@ var unitStats = (type, level) => {
 var clone = (s) => ({
   ...s,
   players: Object.fromEntries(Object.entries(s.players).map(([k, v]) => [k, { ...v }])),
-  economy: { players: Object.fromEntries(Object.entries(s.economy.players).map(([k, v]) => [k, { ...v }])), provinces: Object.fromEntries(Object.entries(s.economy.provinces).map(([k, v]) => [k, { ...v, buildings: v.buildings.map((b) => ({ ...b })) }])) },
+  economy: { players: Object.fromEntries(Object.entries(s.economy.players).map(([k, v]) => [k, { ...v }])), provinces: Object.fromEntries(Object.entries(s.economy.provinces).map(([k, v]) => [k, { ...v, buildings: v.buildings.map((b) => ({ ...b, maxHp: b.maxHp ?? 100, hp: b.hp ?? b.maxHp ?? 100 })) }])) },
   units: Object.fromEntries(Object.entries(s.units).map(([k, v]) => [k, { ...v, components: (v.components ?? Array.from({ length: Math.max(1, v.count ?? 1) }, () => ({ type: v.type, level: v.level, hp: v.hp / Math.max(1, v.count ?? 1), maxHp: v.maxHp / Math.max(1, v.count ?? 1), damage: v.damage / Math.max(1, v.count ?? 1) }))).map((component) => ({ ...component })) }])),
   battles: Object.fromEntries(Object.entries(s.battles).map(([k, v]) => [k, { ...v }])),
   scoutedProvinces: Object.fromEntries(Object.entries(s.scoutedProvinces ?? {}).map(([k, v]) => [k, [...v]])),
@@ -194,6 +227,20 @@ function upgradeForPlayer(state, playerId, provinceId, buildingId, now) {
   const next = clone(state);
   next.economy = r.state;
   return { ok: true, state: next };
+}
+function repairForPlayer(state, playerId, provinceId, buildingId) {
+  const result = repairBuilding(state.economy, playerId, provinceId, buildingId);
+  if (!result.ok) return { ok: false, error: result.error };
+  const next = clone(state);
+  next.economy = result.state;
+  return { ok: true, state: next, message: "\u062A\u0645 \u0625\u0635\u0644\u0627\u062D \u0627\u0644\u0645\u0628\u0646\u0649 \u0628\u0627\u0644\u0643\u0627\u0645\u0644 \u0645\u0642\u0627\u0628\u0644 1000 \u0639\u0645\u0644\u0629." };
+}
+function demolishForPlayer(state, playerId, provinceId, buildingId) {
+  const result = demolishBuilding(state.economy, playerId, provinceId, buildingId);
+  if (!result.ok) return { ok: false, error: result.error };
+  const next = clone(state);
+  next.economy = result.state;
+  return { ok: true, state: next, message: "\u062A\u0645 \u0647\u062F\u0645 \u0627\u0644\u0645\u0628\u0646\u0649 \u0648\u0625\u0636\u0627\u0641\u0629 500 \u0639\u0645\u0644\u0629 \u0625\u0644\u0649 \u0631\u0635\u064A\u062F\u0643." };
 }
 function recruitUnit(state, playerId, provinceId, type, now, requestedLevel) {
   if (!["soldier", "scout", "tank", "artillery", "fighter", "helicopter"].includes(type)) return { ok: false, error: "UNKNOWN_UNIT_TYPE" };
@@ -405,6 +452,18 @@ function processGameTick(state, now) {
     }, 0);
     const attackDamage = calculateDamage(attackers, defenders);
     const defenseDamage = calculateDamage(defenders, attackers);
+    const targetProvince = next.economy.provinces[provinceId];
+    const targetBuilding = targetProvince?.buildings[0];
+    const structureDamage = Math.max(1, Math.ceil(attackers.filter((unit) => !unit.retreat).reduce((sum, unit) => sum + unit.damage, 0) * 0.1));
+    if (targetBuilding && targetProvince.ownerId === battle.defenderId) {
+      targetBuilding.maxHp = targetBuilding.maxHp ?? 100;
+      targetBuilding.hp = targetBuilding.hp ?? targetBuilding.maxHp;
+      targetBuilding.hp = Math.max(0, targetBuilding.hp - structureDamage);
+      if (targetBuilding.hp <= 0) {
+        targetProvince.buildings.shift();
+        next.economy.players[battle.attackerId].gold += 500;
+      }
+    }
     const aliveDefenders = applyDamage(defenders, attackDamage);
     const aliveAttackers = applyDamage(attackers, defenseDamage);
     for (const u of defenders) if (u.hp <= 0) delete next.units[u.id];
@@ -539,6 +598,7 @@ var Room = class extends DurableObject {
     if (!playerId) return;
     if (data.type === "build" && (!data.provinceId || !data.buildingType)) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0628\u0646\u0627\u0621 \u0646\u0627\u0642\u0635\u0629.");
     if (data.type === "upgrade" && (!data.provinceId || !data.buildingId)) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u062A\u0631\u0642\u064A\u0629 \u0646\u0627\u0642\u0635\u0629.");
+    if ((data.type === "repair" || data.type === "demolish") && (!data.provinceId || !data.buildingId)) return this.sendError(socket, "\u062D\u062F\u062F \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629 \u0648\u0627\u0644\u0645\u0628\u0646\u0649.");
     if (data.type === "recruit" && (!data.provinceId || !data.unitType)) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u062A\u062C\u0646\u064A\u062F \u0646\u0627\u0642\u0635\u0629.");
     if (data.type === "move" && (!data.unitId || !data.targetProvinceId)) return this.sendError(socket, "\u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u062D\u0631\u0643\u0629 \u0646\u0627\u0642\u0635\u0629.");
     if (data.type === "merge" && !data.unitIds) return this.sendError(socket, "\u062D\u062F\u062F \u0627\u0644\u0648\u062D\u062F\u0627\u062A \u0627\u0644\u0645\u0631\u0627\u062F \u062F\u0645\u062C\u0647\u0627.");
@@ -567,6 +627,12 @@ var Room = class extends DurableObject {
           break;
         case "upgrade":
           action = upgradeForPlayer(match, playerId, data.provinceId, data.buildingId, now);
+          break;
+        case "repair":
+          action = repairForPlayer(match, playerId, data.provinceId, data.buildingId);
+          break;
+        case "demolish":
+          action = demolishForPlayer(match, playerId, data.provinceId, data.buildingId);
           break;
         case "recruit":
           action = recruitUnit(match, playerId, data.provinceId, data.unitType, now, data.level);
@@ -667,6 +733,7 @@ var Room = class extends DurableObject {
       PROVINCE_NOT_FOUND: "\u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629.",
       NOT_PROVINCE_OWNER: "\u0644\u0627 \u062A\u0645\u0644\u0643 \u0647\u0630\u0647 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629.",
       BUILDING_NOT_FOUND: "\u0627\u0644\u0645\u0628\u0646\u0649 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F.",
+      BUILDING_NOT_DAMAGED: "\u0627\u0644\u0645\u0628\u0646\u0649 \u0633\u0644\u064A\u0645 \u0648\u0644\u0627 \u064A\u062D\u062A\u0627\u062C \u0625\u0644\u0649 \u0625\u0635\u0644\u0627\u062D.",
       UNKNOWN_BUILDING: "\u0646\u0648\u0639 \u0627\u0644\u0645\u0628\u0646\u0649 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641.",
       INSUFFICIENT_GOLD: "\u0627\u0644\u0630\u0647\u0628 \u063A\u064A\u0631 \u0643\u0627\u0641\u064D.",
       PROVINCE_SLOTS_FULL: "\u0627\u0643\u062A\u0645\u0644\u062A \u062E\u0627\u0646\u0627\u062A \u0627\u0644\u0628\u0646\u0627\u0621 \u0641\u064A \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629.",
