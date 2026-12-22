@@ -166,6 +166,7 @@ test("weather is public, changes over time and restricts aircraft in severe stor
   m.weather="storm";m.nextWeatherChangeAt=999999;
   const view=publicMatch(m,"p1");assert.equal(view.weather,"storm");
   const b=buildForPlayer(m,"p1","damascus","war_airfield",0);assert.equal(b.ok,true);if(!b.ok)return;m=b.state;
+  const landing=buildForPlayer(m,"p1","homs","war_airfield",0);assert.equal(landing.ok,true);if(!landing.ok)return;m=landing.state;
   const air=recruitUnit(m,"p1","damascus","fighter",0);assert.equal(air.ok,true);if(!air.ok)return;m=air.state;
   const moved=moveUnit(m,"p1",Object.values(m.units)[0].id,"homs",1000);
   assert.equal(moved.ok,false);if(!moved.ok)assert.equal(moved.error,"AIRCRAFT_GROUNDED_BY_STORM");
@@ -173,8 +174,7 @@ test("weather is public, changes over time and restricts aircraft in severe stor
 
 test("weather changes automatically after its three-minute interval",()=>{
   let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
-  m.nextWeatherChangeAt=1;
-  const tick=processGameTick(m,180001);assert.equal(tick.ok,true);if(!tick.ok)return;
+  const tick=processGameTick(m,180000);assert.equal(tick.ok,true);if(!tick.ok)return;
   assert.notEqual(tick.state.weather,"sunny");
-  assert.equal(tick.state.nextWeatherChangeAt,180001);
+  assert.equal(tick.state.nextWeatherChangeAt,360000);
 });
