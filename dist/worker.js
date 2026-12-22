@@ -14,7 +14,8 @@ var UPGRADE_COST = {
   gold_mine: { 2: 2e3, 3: 2500 },
   barracks: { 2: 2e3, 3: 3e3 },
   war_airfield: { 2: 3e3, 3: 6e3 },
-  hospital: { 2: 3500, 3: 5e3 }
+  hospital: { 2: 3500, 3: 5e3 },
+  main_arms_factory: { 2: 3500, 3: 5e3 }
 };
 var GOLD_PRODUCTION = {
   1: { amount: 150, everyMs: 5e3 },
@@ -79,7 +80,6 @@ function upgradeBuilding(state, playerId, provinceId, buildingId, now) {
   if (province.ownerId !== playerId) return { ok: false, error: "NOT_PROVINCE_OWNER" };
   const building = province.buildings.find((item) => item.id === buildingId);
   if (!building) return { ok: false, error: "BUILDING_NOT_FOUND" };
-  if (building.type === "main_arms_factory") return { ok: false, error: "BUILDING_NOT_UPGRADEABLE" };
   if (building.level >= 3) return { ok: false, error: "MAX_LEVEL_REACHED" };
   const nextLevel = building.level + 1;
   const cost = UPGRADE_COST[building.type]?.[nextLevel];
