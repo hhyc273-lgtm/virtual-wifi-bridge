@@ -57,3 +57,5 @@
 @media(max-width:520px){.map-toolbar{gap:8px;flex-wrap:wrap}.map-zoom{order:3;width:100%}}
 
 .event-log{border-top:1px solid #ffffff12;margin-top:12px;padding-top:10px}.event-items{display:grid;gap:5px}.event-row{display:flex;gap:10px;align-items:flex-start;background:#101a16;border-right:2px solid #b8954a;padding:6px 8px;font-size:10px;color:#d7dfd4}.event-row small{color:#9bb77a;white-space:nowrap}.battle-ring{fill:none;stroke:#e5a06e;stroke-width:2;stroke-dasharray:4 3;opacity:.95;pointer-events:none}
+
+#warMap{touch-action:none;overscroll-behavior:contain}.map-gesture-hint{font-size:10px;color:#b9c5ad;padding:4px 8px;border:1px solid #52684b55;border-radius:4px;background:#17271e88}
