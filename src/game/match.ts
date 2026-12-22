@@ -5,7 +5,7 @@ export type UnitType = "soldier" | "scout" | "tank" | "artillery" | "fighter" | 
 export interface UnitComponent { type:UnitType; level:1|2|3; hp:number; maxHp:number; damage:number; }
 export interface MilitaryUnit {
   id: string; ownerId: string; provinceId: string; type: UnitType; name?:string;
-  level: 1 | 2 | 3; count:number; hp: number; maxHp: number; damage: number; components:UnitComponent[]; createdAt: number; retreat?:{destinationProvinceId:string;endsAt:number}; damagePenaltyUntil?:number;
+  level: 1 | 2 | 3; count:number; hp: number; maxHp: number; damage: number; components:UnitComponent[]; createdAt: number; retreat?:{destinationProvinceId:string;endsAt:number}; damagePenaltyUntil?:number; moving?:{destinationProvinceId:string;arrivesAt:number};
 }
 export interface Battle {
   provinceId: string; attackerId: string; defenderId: string;
@@ -131,31 +131,14 @@ export function moveUnit(state:MatchState,playerId:string,unitId:string,targetPr
   if(!unit) return {ok:false,error:"UNIT_NOT_FOUND"};
   if(unit.ownerId!==playerId) return {ok:false,error:"NOT_UNIT_OWNER"};
   if(!target) return {ok:false,error:"PROVINCE_NOT_FOUND"};
-  if(state.battles[unit.provinceId] || unit.retreat) return {ok:false,error:"UNIT_IN_BATTLE"};
+  if(state.battles[unit.provinceId] || unit.retreat || unit.moving) return {ok:false,error:"UNIT_IN_BATTLE"};
   if(!PROVINCE_BY_ID[unit.provinceId].neighbors.includes(targetProvinceId)) return {ok:false,error:"PROVINCES_NOT_CONNECTED"};
   if(["fighter","helicopter"].includes(unit.type) && !target.buildings.some(b=>b.type==="war_airfield")) return {ok:false,error:"AIRCRAFT_REQUIRES_DESTINATION_AIRFIELD"};
   if(["fighter","helicopter"].includes(unit.type)&&state.weather==="storm")return {ok:false,error:"AIRCRAFT_GROUNDED_BY_STORM"};
-  const next=clone(state); const moving=next.units[unitId]; const destinationOwner=target.ownerId;
-  const enemyUnits=Object.values(next.units).filter(u=>u.provinceId===targetProvinceId && u.ownerId!==playerId);
-  const battle=next.battles[targetProvinceId];
-  if(battle){
-    if(battle.attackerId!==playerId&&battle.defenderId!==playerId)return {ok:false,error:"PROVINCE_ALREADY_IN_ENEMY_BATTLE"};
-    moving.provinceId=targetProvinceId;
-    return {ok:true,state:next,message:"انضمت التعزيزات إلى المعركة."};
-  }
-  moving.provinceId=targetProvinceId;
-  if(destinationOwner===playerId&&enemyUnits.length===0)return {ok:true,state:next,message:"انتقلت الوحدة إلى المحافظة."};
-  if(destinationOwner!==playerId&&enemyUnits.length===0){
-    next.economy.provinces[targetProvinceId].ownerId=playerId;
-    checkWinner(next);
-    return {ok:true,state:next,message:"تمت السيطرة على المحافظة."};
-  }
-  if(destinationOwner===playerId){
-    next.battles[targetProvinceId]={provinceId:targetProvinceId,attackerId:enemyUnits[0].ownerId,defenderId:playerId,startedAt:now,round:0};
-    return {ok:true,state:next,message:"دخلت الوحدة محافظة تتعرض لهجوم؛ بدأت معركة دفاعية."};
-  }
-  next.battles[targetProvinceId]={provinceId:targetProvinceId,attackerId:playerId,defenderId:destinationOwner,startedAt:now,round:0};
-  return {ok:true,state:next,message:"بدأت المعركة؛ يجري تبادل الضربات تلقائياً."};
+  const next=clone(state); const moving=next.units[unitId];
+  const travelMs:Record<UnitType,number>={soldier:6000,scout:5000,tank:10000,artillery:12000,fighter:4000,helicopter:5000};
+  moving.moving={destinationProvinceId:targetProvinceId,arrivesAt:now+travelMs[moving.type]};
+  return {ok:true,state:next,message:"بدأت حركة الوحدة؛ ستصل خلال "+Math.ceil(travelMs[moving.type]/1000)+" ثوانٍ."};
 }
 export function retreatUnit(state:MatchState,playerId:string,unitId:string,destinationProvinceId:string,now:number):GameActionResult {
   const unit=state.units[unitId],destination=state.economy.provinces[destinationProvinceId];
@@ -266,7 +249,27 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
     if(!aliveAttackers.length){delete next.battles[provinceId];continue;}
     if(!aliveDefenders.length){next.economy.provinces[provinceId].ownerId=battle.attackerId;delete next.battles[provinceId];}
   }
-  for(const unit of Object.values(next.units)){if(unit.retreat&&now>=unit.retreat.endsAt){unit.provinceId=unit.retreat.destinationProvinceId;delete unit.retreat;}}
+  for(const unit of Object.values(next.units)){
+    if(unit.retreat&&now>=unit.retreat.endsAt){unit.provinceId=unit.retreat.destinationProvinceId;delete unit.retreat;}
+    if(unit.moving&&now>=unit.moving.arrivesAt){
+      const destinationId=unit.moving.destinationProvinceId;
+      const destination=next.economy.provinces[destinationId];
+      delete unit.moving;
+      if(destination){
+        const enemyUnits=Object.values(next.units).filter(other=>other.id!==unit.id&&other.provinceId===destinationId&&other.ownerId!==unit.ownerId&&!other.moving);
+        const battle=next.battles[destinationId];
+        unit.provinceId=destinationId;
+        if(battle){
+          if(battle.attackerId!==unit.ownerId&&battle.defenderId!==unit.ownerId)unit.provinceId=unit.moving?.destinationProvinceId??unit.provinceId;
+        }else if(!enemyUnits.length&&destination.ownerId!==unit.ownerId){
+          destination.ownerId=unit.ownerId;
+        }else if(enemyUnits.length){
+          if(destination.ownerId===unit.ownerId)next.battles[destinationId]={provinceId:destinationId,attackerId:enemyUnits[0].ownerId,defenderId:unit.ownerId,startedAt:now,round:0};
+          else next.battles[destinationId]={provinceId:destinationId,attackerId:unit.ownerId,defenderId:destination.ownerId,startedAt:now,round:0};
+        }
+      }
+    }
+  }
   checkWinner(next);
   return {ok:true,state:next};
 }
