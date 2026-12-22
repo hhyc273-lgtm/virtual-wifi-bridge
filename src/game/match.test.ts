@@ -202,3 +202,19 @@ test("severe storms ground aircraft and weather changes on schedule",()=>{
   const tick=processGameTick(m,180000);assert.equal(tick.ok,true);if(!tick.ok)return;
   assert.notEqual(tick.state.weather,"storm");
 });
+
+
+test("unit classes have distinct combat matchups: tanks beat infantry and fighters counter aircraft",()=>{
+  const base=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
+  const make=(id:string,ownerId:string,type:any,damage:number)=>({id,ownerId,provinceId:"anbar",type,level:1 as const,count:1,hp:100,maxHp:100,damage,components:[{type,level:1 as const,hp:100,maxHp:100,damage}],createdAt:0});
+  const tank=make("tank","p1","tank",24);
+  const infantry=make("infantry","p2","soldier",3);
+  const fighter=make("fighter","p1","fighter",30);
+  const helicopter=make("helicopter","p2","helicopter",30);
+  const tankMatch={...base,units:{tank,infantry},battles:{anbar:{provinceId:"anbar",attackerId:"p1",defenderId:"p2",startedAt:0,round:0}}};
+  const airMatch={...base,units:{fighter,helicopter},battles:{anbar:{provinceId:"anbar",attackerId:"p1",defenderId:"p2",startedAt:0,round:0}}};
+  const tankTick=processGameTick(tankMatch,5000);assert.equal(tankTick.ok,true);if(!tankTick.ok)return;
+  const airTick=processGameTick(airMatch,5000);assert.equal(airTick.ok,true);if(!airTick.ok)return;
+  assert.ok(tankTick.state.units.infantry.hp<100-24);
+  assert.ok(airTick.state.units.helicopter.hp<100-30);
+});
