@@ -161,7 +161,7 @@ test("main arms factory upgrades unlock stronger tanks and artillery",()=>{
 });
 
 test("weather is public, changes over time and restricts aircraft in severe storms",()=>{
-  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);m=wealthy(m,"p1",20000);
   assert.equal(publicMatch(m,"p1").weather,"sunny");
   m.weather="storm";m.nextWeatherChangeAt=999999;
   const view=publicMatch(m,"p1");assert.equal(view.weather,"storm");
