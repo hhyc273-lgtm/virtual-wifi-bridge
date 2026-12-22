@@ -209,7 +209,7 @@ export function demolishBuilding(
   const next = cloneState(state);
   next.provinces[provinceId].buildings = next.provinces[provinceId].buildings.filter(item => item.id !== buildingId);
   next.players[playerId].gold += 500;
-  return { ok: true, state: next, message: "تم هدم المبنى واسترداد 500 عملة." } as EconomyResult;
+  return { ok: true, state: next };
 }
 
 /** Credits every complete production interval since the previous processing timestamp. */
