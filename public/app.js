@@ -1,8 +1,9 @@
 const $=id=>document.getElementById(id);
-let session=null,socket=null,match=null,provinceDefs=[],selectedProvinceId=null,selectedUnitId=null,actionMode=null,mapZoom=1;
+let session=null,socket=null,match=null,provinceDefs=[],selectedProvinceId=null,selectedUnitId=null,actionMode=null,mapZoom=1,eventHistory=[];
 const buildingNames={gold_mine:"منجم ذهب",main_arms_factory:"مصنع أسلحة رئيسي",barracks:"ثكنة",war_airfield:"مطار حربي",hospital:"مستشفى"};
 const unitNames={soldier:"جندي",scout:"كشّاف",tank:"دبابة",artillery:"مدفعية",fighter:"مقاتلة",helicopter:"مروحية"};
 const weatherInfo={sunny:["☀️","طقس صافٍ","لا توجد تأثيرات على القوات."],rain:["🌧️","أمطار","تنخفض قوة المدفعية 25% بسبب صعوبة الرؤية والحركة."],dust:["🌫️","عاصفة غبارية","ينخفض مدى الاستطلاع لمحافظة واحدة وتتراجع قوة الطيران 20%."],fog:["🌁","ضباب","ينخفض مدى الاستطلاع لمحافظة واحدة وتتراجع قوة المدفعية 15%."],storm:["⛈️","عاصفة شديدة","تتوقف حركة الطائرات وتنخفض قوتها القتالية 45%."]};
+function recordEvent(message){eventHistory.unshift({message,time:new Date().toLocaleTimeString("ar",{hour:"2-digit",minute:"2-digit"})});eventHistory=eventHistory.slice(0,6);const list=$("eventLog");if(!list)return;list.replaceChildren();eventHistory.forEach(item=>{const row=document.createElement("div");row.className="event-row";const time=document.createElement("small");time.textContent=item.time;const text=document.createElement("span");text.textContent=item.message;row.append(time,text);list.append(row);});}
 function feedback(message,kind=""){ $("feedback").textContent=message;$("feedback").className="feedback "+kind; }
 function gameFeedback(message,kind=""){ $("gameMessage").textContent=message;$("gameMessage").className="feedback "+kind; }
 function playerName(){return $("playerName").value.trim()||"القائد";}
@@ -11,7 +12,7 @@ function renderPlayers(players=[]){$("players").replaceChildren();players.forEac
 function showRoom(data){session={...session,...data};$("lobby").classList.remove("hidden");$("roomCodeDisplay").textContent=data.code||session.code;$("roomStatus").textContent=(data.status||session.status)==="started"?"بدأت المباراة":(data.status||session.status)==="full"?"اكتمل اللاعبون":"بانتظار لاعب";renderPlayers(data.players||session.players||[]);}
 function connect(){if(!session)return;if(socket)socket.close();const scheme=location.protocol==="https:"?"wss:":"ws:";socket=new WebSocket(`${scheme}//${location.host}/api/rooms/${session.code}/ws?playerId=${encodeURIComponent(session.playerId)}&token=${encodeURIComponent(session.token)}`);
 socket.addEventListener("open",()=>{$("connectionText").textContent="متصل بالغرفة";$("connectionDot").parentElement.classList.add("online");feedback("الاتصال بالغرفة مباشر.","success");});
-socket.addEventListener("message",event=>{let m;try{m=JSON.parse(event.data);}catch{return;}if(m.type==="room_updated")showRoom({...session,...m.room});if(m.type==="match_state"){match=m.match;renderGame();}if(m.type==="command_error")gameFeedback(m.message,"error");if(m.type==="game_notice")gameFeedback(m.message,"success");});
+socket.addEventListener("message",event=>{let m;try{m=JSON.parse(event.data);}catch{return;}if(m.type==="room_updated")showRoom({...session,...m.room});if(m.type==="match_state"){match=m.match;renderGame();}if(m.type==="command_error"){gameFeedback(m.message,"error");recordEvent("تعذر الأمر: "+m.message);}if(m.type==="game_notice"){gameFeedback(m.message,"success");recordEvent(m.message);}});
 socket.addEventListener("close",()=>{$("connectionText").textContent="انقطع اتصال الغرفة";$("connectionDot").parentElement.classList.remove("online");});}
 function send(command){if(!socket||socket.readyState!==WebSocket.OPEN)return gameFeedback("الاتصال بالخادم غير جاهز.","error");socket.send(JSON.stringify(command));}
 function updateWeatherTimer(){const left=Math.max(0,(Number(match?.nextWeatherChangeAt||Date.now())-Date.now()));const seconds=Math.ceil(left/1000);const timer=$("weatherTimer");if(timer)timer.textContent="يتغير بعد "+String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");}
@@ -34,6 +35,7 @@ function renderMap(){
   const mine=owner===session?.playerId;
   const group=make("g",{class:"province-node"+(selectedProvinceId===p.id?" selected":"")});
   group.append(make("circle",{cx:p.x,cy:p.y,r:13,class:mine?"node-own":"node-enemy"}));
+  if(match?.battles?.some(b=>b.provinceId===p.id))group.append(make("circle",{cx:p.x,cy:p.y,r:21,class:"battle-ring"}));
   const units=(match?.units||[]).filter(u=>u.provinceId===p.id);
   const unitCount=units.reduce((sum,u)=>sum+(u.count||1),0);
   if(unitCount)group.append(make("circle",{cx:p.x+15,cy:p.y-15,r:9,class:"unit-count"}));
