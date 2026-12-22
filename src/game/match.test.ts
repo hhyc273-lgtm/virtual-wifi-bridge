@@ -178,3 +178,27 @@ test("weather changes automatically after its three-minute interval",()=>{
   assert.notEqual(tick.state.weather,"sunny");
   assert.equal(tick.state.nextWeatherChangeAt,360000);
 });
+
+
+test("factory upgrades unlock stronger new tank levels",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);m=wealthy(m,"p1",30000);
+  const built=buildForPlayer(m,"p1","damascus","main_arms_factory",0);assert.equal(built.ok,true);if(!built.ok)return;m=built.state;
+  const factory=m.economy.provinces.damascus.buildings.find(b=>b.type==="main_arms_factory")!;
+  const first=recruitUnit(m,"p1","damascus","tank",1000);assert.equal(first.ok,true);if(!first.ok)return;m=first.state;
+  const upgrade=upgradeForPlayer(m,"p1","damascus",factory.id,2000);assert.equal(upgrade.ok,true);if(!upgrade.ok)return;m=upgrade.state;
+  const second=recruitUnit(m,"p1","damascus","tank",3000);assert.equal(second.ok,true);if(!second.ok)return;m=second.state;
+  const tanks=Object.values(m.units).filter(u=>u.type==="tank").sort((a,b)=>a.level-b.level);
+  assert.deepEqual(tanks.map(u=>u.level),[1,2]);assert.deepEqual(tanks.map(u=>u.damage),[24,34]);
+});
+
+test("severe storms ground aircraft and weather changes on schedule",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
+  m.weather="storm";m.nextWeatherChangeAt=180000;m=wealthy(m,"p1",18000);
+  const airfield=buildForPlayer(m,"p1","damascus","war_airfield",0);assert.equal(airfield.ok,true);if(!airfield.ok)return;m=airfield.state;
+  const destinationAirfield=buildForPlayer(m,"p1","homs","war_airfield",0);assert.equal(destinationAirfield.ok,true);if(!destinationAirfield.ok)return;m=destinationAirfield.state;
+  const fighter=recruitUnit(m,"p1","damascus","fighter",0);assert.equal(fighter.ok,true);if(!fighter.ok)return;m=fighter.state;
+  const aircraft=Object.values(m.units)[0];
+  const move=moveUnit(m,"p1",aircraft.id,"homs",1000);assert.equal(move.ok,false);if(!move.ok)assert.equal(move.error,"AIRCRAFT_GROUNDED_BY_STORM");
+  const tick=processGameTick(m,180000);assert.equal(tick.ok,true);if(!tick.ok)return;
+  assert.notEqual(tick.state.weather,"storm");
+});
