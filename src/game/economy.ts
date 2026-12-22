@@ -14,6 +14,8 @@ export interface Building {
   createdAt: number;
   lastProductionAt: number;
   lastHealAt: number;
+  hp: number;
+  maxHp: number;
 }
 
 export interface ProvinceEconomy {
@@ -43,7 +45,8 @@ export type EconomyError =
   | "HOSPITAL_ALREADY_EXISTS"
   | "MAX_LEVEL_REACHED"
   | "BUILDING_NOT_UPGRADEABLE"
-  | "INVALID_TIME";
+  | "INVALID_TIME"
+  | "BUILDING_NOT_DAMAGED";
 
 export type EconomyResult =
   | { ok: true; state: EconomyState }
@@ -89,7 +92,7 @@ function cloneState(state: EconomyState): EconomyState {
     provinces: Object.fromEntries(
       Object.entries(state.provinces).map(([id, province]) => [
         id,
-        { ...province, buildings: province.buildings.map(building => ({ ...building })) }
+        { ...province, buildings: province.buildings.map(building => ({ ...building, maxHp: building.maxHp ?? 100, hp: building.hp ?? building.maxHp ?? 100 })) }
       ])
     )
   };
@@ -126,7 +129,9 @@ export function buildBuilding(
     level: 1,
     createdAt: now,
     lastProductionAt: now,
-    lastHealAt: now
+    lastHealAt: now,
+    hp: 100,
+    maxHp: 100
   });
   return { ok: true, state: next };
 }
@@ -160,6 +165,51 @@ export function upgradeBuilding(
   nextBuilding.lastProductionAt = now;
   nextBuilding.lastHealAt = now;
   return { ok: true, state: next };
+}
+
+/** Fully restores a damaged building for the agreed fixed repair cost. */
+export function repairBuilding(
+  state: EconomyState,
+  playerId: string,
+  provinceId: string,
+  buildingId: string
+): EconomyResult {
+  const player = state.players[playerId];
+  if (!player) return { ok: false, error: "PLAYER_NOT_FOUND" };
+  const province = state.provinces[provinceId];
+  if (!province) return { ok: false, error: "PROVINCE_NOT_FOUND" };
+  if (province.ownerId !== playerId) return { ok: false, error: "NOT_PROVINCE_OWNER" };
+  const building = province.buildings.find(item => item.id === buildingId);
+  if (!building) return { ok: false, error: "BUILDING_NOT_FOUND" };
+  const maxHp = building.maxHp ?? 100;
+  const hp = building.hp ?? maxHp;
+  if (hp >= maxHp) return { ok: false, error: "BUILDING_NOT_DAMAGED" };
+  if (player.gold < 1000) return { ok: false, error: "INSUFFICIENT_GOLD" };
+  const next = cloneState(state);
+  next.players[playerId].gold -= 1000;
+  const target = next.provinces[provinceId].buildings.find(item => item.id === buildingId)!;
+  target.maxHp = maxHp;
+  target.hp = maxHp;
+  return { ok: true, state: next };
+}
+
+/** Demolishes an owned building and refunds 500 gold. */
+export function demolishBuilding(
+  state: EconomyState,
+  playerId: string,
+  provinceId: string,
+  buildingId: string
+): EconomyResult {
+  const player = state.players[playerId];
+  if (!player) return { ok: false, error: "PLAYER_NOT_FOUND" };
+  const province = state.provinces[provinceId];
+  if (!province) return { ok: false, error: "PROVINCE_NOT_FOUND" };
+  if (province.ownerId !== playerId) return { ok: false, error: "NOT_PROVINCE_OWNER" };
+  if (!province.buildings.some(item => item.id === buildingId)) return { ok: false, error: "BUILDING_NOT_FOUND" };
+  const next = cloneState(state);
+  next.provinces[provinceId].buildings = next.provinces[provinceId].buildings.filter(item => item.id !== buildingId);
+  next.players[playerId].gold += 500;
+  return { ok: true, state: next, message: "تم هدم المبنى واسترداد 500 عملة." } as EconomyResult;
 }
 
 /** Credits every complete production interval since the previous processing timestamp. */
