@@ -173,7 +173,6 @@ export function scoutProvince(state:MatchState,playerId:string,unitId:string,tar
   if(targetProvinceId===unit.provinceId)return {ok:false,error:"SCOUT_TARGET_OUT_OF_RANGE"};
   if(!target)return {ok:false,error:"PROVINCE_NOT_FOUND"};
   const origin=PROVINCE_BY_ID[unit.provinceId];
-  const inRange=origin.neighbors.includes(targetProvinceId)||origin.neighbors.some(id=>PROVINCE_BY_ID[id]?.neighbors.includes(targetProvinceId));
   const effectiveRange=state.weather==="fog"||state.weather==="dust"?1:2;
   const distanceTwo=origin.neighbors.includes(targetProvinceId)||origin.neighbors.some(id=>PROVINCE_BY_ID[id]?.neighbors.includes(targetProvinceId));
   const distanceOne=origin.neighbors.includes(targetProvinceId);
