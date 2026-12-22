@@ -151,7 +151,7 @@ export function retreatUnit(state:MatchState,playerId:string,unitId:string,desti
   if(destination.ownerId!==playerId)return {ok:false,error:"RETREAT_DESTINATION_NOT_FRIENDLY"};
   if(destinationProvinceId===unit.provinceId)return {ok:false,error:"RETREAT_DESTINATION_MUST_DIFFER"};
   const next=clone(state),moving=next.units[unitId];
-  for(const component of moving.components)component.hp=Math.max(1,component.hp*0.7);
+  for(const component of moving.components)component.hp=component.hp*0.7;
   moving.hp=moving.components.reduce((n,c)=>n+c.hp,0);
   moving.retreat={destinationProvinceId,endsAt:now+5000};
   moving.damagePenaltyUntil=now+60000;
@@ -162,6 +162,8 @@ export function scoutProvince(state:MatchState,playerId:string,unitId:string,tar
   if(!unit)return {ok:false,error:"UNIT_NOT_FOUND"};
   if(unit.ownerId!==playerId)return {ok:false,error:"NOT_UNIT_OWNER"};
   if(unit.type!=="scout")return {ok:false,error:"SCOUT_UNIT_REQUIRED"};
+  if(state.battles[unit.provinceId]||unit.retreat)return {ok:false,error:"UNIT_IN_BATTLE"};
+  if(targetProvinceId===unit.provinceId)return {ok:false,error:"SCOUT_TARGET_OUT_OF_RANGE"};
   if(!target)return {ok:false,error:"PROVINCE_NOT_FOUND"};
   const origin=PROVINCE_BY_ID[unit.provinceId];
   const inRange=origin.neighbors.includes(targetProvinceId)||origin.neighbors.some(id=>PROVINCE_BY_ID[id]?.neighbors.includes(targetProvinceId));
