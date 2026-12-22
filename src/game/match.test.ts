@@ -134,7 +134,15 @@ test("main arms factory unlocks tanks and artillery but not without the factory"
   assert.equal(Object.values(m.units).find(u=>u.type==="tank")?.hp,90);
 });
 
-test("attacking player cannot use the defender retreat command",()=>{\n  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);\n  m.units.attacker={id:"attacker",ownerId:"p1",provinceId:"anbar",type:"soldier",level:1,count:1,hp:15,maxHp:15,damage:3,components:[{type:"soldier",level:1,hp:15,maxHp:15,damage:3}],createdAt:0};\n  m.battles.anbar={provinceId:"anbar",attackerId:"p1",defenderId:"p2",startedAt:0,round:0};\n  const result=retreatUnit(m,"p1","attacker","damascus",1000);\n  assert.equal(result.ok,false);if(!result.ok)assert.equal(result.error,"ONLY_DEFENDER_CAN_RETREAT");\n});\n\ntest("retreat reduces health, locks the unit for five seconds and applies temporary damage penalty",()=>{
+test("attacking player cannot use the defender retreat command",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
+  m.units.attacker={id:"attacker",ownerId:"p1",provinceId:"anbar",type:"soldier",level:1,count:1,hp:15,maxHp:15,damage:3,components:[{type:"soldier",level:1,hp:15,maxHp:15,damage:3}],createdAt:0};
+  m.battles.anbar={provinceId:"anbar",attackerId:"p1",defenderId:"p2",startedAt:0,round:0};
+  const result=retreatUnit(m,"p1","attacker","damascus",1000);
+  assert.equal(result.ok,false);if(!result.ok)assert.equal(result.error,"ONLY_DEFENDER_CAN_RETREAT");
+});
+
+test("retreat reduces health, locks the unit for five seconds and applies temporary damage penalty",()=>{
   let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);m=wealthy(m,"p1",5000);
   const barracks=buildForPlayer(m,"p1","deir_ezzor","barracks",0);assert.equal(barracks.ok,true);if(!barracks.ok)return;m=barracks.state;
   const recruited=recruitUnit(m,"p1","deir_ezzor","soldier",0);assert.equal(recruited.ok,true);if(!recruited.ok)return;m=recruited.state;
