@@ -28,8 +28,10 @@ test("attacking an occupied adjacent governorate starts timed combat and capture
   const d=recruitUnit(m,"p2","anbar","soldier",0);assert.equal(d.ok,true);if(!d.ok)return;m=d.state;
   const units=Object.values(m.units).filter(u=>u.ownerId==="p1");
   for(const unit of units){const move=moveUnit(m,"p1",unit.id,"anbar",1000);assert.equal(move.ok,true);if(move.ok)m=move.state;}
+  assert.equal(m.battles.anbar,undefined);
+  const arrival=processGameTick(m,7000);assert.equal(arrival.ok,true);if(!arrival.ok)return;m=arrival.state;
   assert.ok(m.battles.anbar);
-  for(const t of [6000,11000,16000]){const tick=processGameTick(m,t);assert.equal(tick.ok,true);if(tick.ok)m=tick.state;}
+  for(const t of [12000,17000,22000]){const tick=processGameTick(m,t);assert.equal(tick.ok,true);if(tick.ok)m=tick.state;}
   assert.equal(m.economy.provinces.anbar.ownerId,"p1");
   assert.equal(m.battles.anbar,undefined);
 });
@@ -103,6 +105,7 @@ test("friendly reinforcements can enter a province already under attack",()=>{
   assert.equal(m.battles.deir_ezzor?.attackerId,"p2");
   const reinforcement=Object.values(m.units).find(u=>u.ownerId==="p1"&&u.provinceId==="homs")!;
   const move=moveUnit(m,"p1",reinforcement.id,"deir_ezzor",1500);assert.equal(move.ok,true);if(!move.ok)return;m=move.state;
+  const arrival=processGameTick(m,8000);assert.equal(arrival.ok,true);if(!arrival.ok)return;m=arrival.state;
   assert.equal(Object.values(m.units).filter(u=>u.ownerId==="p1"&&u.provinceId==="deir_ezzor").length,2);
   assert.equal(m.battles.deir_ezzor?.defenderId,"p1");
 });
@@ -236,4 +239,15 @@ test("battalion names can be set by their owner and reject invalid lengths",()=>
   const unit=Object.values(m.units)[0];
   const renamed=renameBattalion(m,"p1",unit.id,"حرس العاصمة");assert.equal(renamed.ok,true);if(renamed.ok)assert.equal(renamed.state.units[unit.id].name,"حرس العاصمة");
   const invalid=renameBattalion(m,"p1",unit.id,"x");assert.equal(invalid.ok,false);
+});
+
+
+test("movement takes time based on unit class and resolves capture only on arrival",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);m=wealthy(m,"p1",5000);
+  const b=buildForPlayer(m,"p1","damascus","barracks",0);assert.equal(b.ok,true);if(!b.ok)return;m=b.state;
+  const r=recruitUnit(m,"p1","damascus","soldier",0);assert.equal(r.ok,true);if(!r.ok)return;m=r.state;
+  const unit=Object.values(m.units)[0];const move=moveUnit(m,"p1",unit.id,"homs",1000);assert.equal(move.ok,true);if(!move.ok)return;m=move.state;
+  assert.equal(m.units[unit.id].provinceId,"damascus");assert.equal(m.units[unit.id].moving?.arrivesAt,7000);
+  const early=processGameTick(m,6999);assert.equal(early.ok,true);if(!early.ok)return;assert.equal(early.state.economy.provinces.homs.ownerId,"p1");
+  const arrival=processGameTick(early.state,7000);assert.equal(arrival.ok,true);if(!arrival.ok)return;assert.equal(arrival.state.units[unit.id].provinceId,"homs");assert.equal(arrival.state.units[unit.id].moving,undefined);
 });
