@@ -204,7 +204,6 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
     }
   }
   // One simultaneous exchange every five seconds; hospital healing continues during combat.
-  for(const unit of Object.values(next.units)){if(unit.retreat&&now>=unit.retreat.endsAt){unit.provinceId=unit.retreat.destinationProvinceId;delete unit.retreat;}}
   for(const [provinceId,battle] of Object.entries(next.battles)){
     if(now-(battle.startedAt+battle.round*5000)<5000)continue;
     const attackers=Object.values(next.units).filter(u=>u.provinceId===provinceId&&u.ownerId===battle.attackerId);
@@ -221,6 +220,7 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
     if(!aliveAttackers.length){delete next.battles[provinceId];continue;}
     if(!aliveDefenders.length){next.economy.provinces[provinceId].ownerId=battle.attackerId;delete next.battles[provinceId];}
   }
+  for(const unit of Object.values(next.units)){if(unit.retreat&&now>=unit.retreat.endsAt){unit.provinceId=unit.retreat.destinationProvinceId;delete unit.retreat;}}
   checkWinner(next);
   return {ok:true,state:next};
 }
