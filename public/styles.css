@@ -52,3 +52,6 @@
 .map-panel[data-weather="fog"] #warMap{background:linear-gradient(#aab7ad55,#aab7ad55),radial-gradient(ellipse at 48% 44%,#526b4b,#17281f)}
 .map-panel[data-weather="storm"] #warMap{background:linear-gradient(#26313b88,#26313b88),radial-gradient(ellipse at 48% 44%,#526b4b,#17281f)}
 @media(max-width:520px){.weather-chip{min-width:0}.weather-chip small{font-size:9px}.province-label{font-size:14px}}
+
+.map-zoom{display:flex;gap:4px;align-items:center}.map-zoom button{min-width:27px;height:25px;padding:2px 7px;background:#17271e;border:1px solid #52684b;color:#e6d6ad;font:inherit;font-size:11px;border-radius:3px}.map-zoom button:active{background:#3a503b}
+@media(max-width:520px){.map-toolbar{gap:8px;flex-wrap:wrap}.map-zoom{order:3;width:100%}}
