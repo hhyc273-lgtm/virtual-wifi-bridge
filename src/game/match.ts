@@ -68,10 +68,10 @@ export function recruitUnit(state:MatchState,playerId:string,provinceId:string,t
     if(facility.level<3) return {ok:false,error:"HELICOPTER_REQUIRES_AIRFIELD_LEVEL_3"};
     level=requestedLevel===2?2:1;
   }
+  if(type==="scout")level=1;
   const stats=unitStats(type,level);
   if(!stats) return {ok:false,error:"INVALID_UNIT_LEVEL"};
   if(type!=="helicopter" && requestedLevel!==undefined && requestedLevel!==facility.level) return {ok:false,error:"UNIT_LEVEL_MATCHES_FACILITY"};
-  if(type==="scout")level=1;
   const next=clone(state);
   if(next.economy.players[playerId].gold<stats.cost) return {ok:false,error:"INSUFFICIENT_GOLD"};
   next.economy.players[playerId].gold-=stats.cost;
@@ -149,6 +149,7 @@ export function retreatUnit(state:MatchState,playerId:string,unitId:string,desti
   if(unit.retreat)return {ok:false,error:"UNIT_ALREADY_RETREATING"};
   if(!destination)return {ok:false,error:"PROVINCE_NOT_FOUND"};
   if(destination.ownerId!==playerId)return {ok:false,error:"RETREAT_DESTINATION_NOT_FRIENDLY"};
+  if(destinationProvinceId===unit.provinceId)return {ok:false,error:"RETREAT_DESTINATION_MUST_DIFFER"};
   const next=clone(state),moving=next.units[unitId];
   for(const component of moving.components)component.hp=Math.max(1,component.hp*0.7);
   moving.hp=moving.components.reduce((n,c)=>n+c.hp,0);
