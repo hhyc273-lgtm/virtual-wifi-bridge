@@ -1,11 +1,11 @@
 import { buildBuilding, createEconomy, processGoldProduction, upgradeBuilding, type BuildingType, type EconomyState } from "./economy";
 import { PROVINCES, PROVINCE_BY_ID, CAPITAL_PROVINCE, type Country } from "./map";
 
-export type UnitType = "soldier" | "fighter" | "helicopter";
+export type UnitType = "soldier" | "scout" | "tank" | "artillery" | "fighter" | "helicopter";
 export interface UnitComponent { type:UnitType; level:1|2|3; hp:number; maxHp:number; damage:number; }
 export interface MilitaryUnit {
   id: string; ownerId: string; provinceId: string; type: UnitType;
-  level: 1 | 2 | 3; count:number; hp: number; maxHp: number; damage: number; components:UnitComponent[]; createdAt: number;
+  level: 1 | 2 | 3; count:number; hp: number; maxHp: number; damage: number; components:UnitComponent[]; createdAt: number; retreat?:{destinationProvinceId:string;endsAt:number}; damagePenaltyUntil?:number;
 }
 export interface Battle {
   provinceId: string; attackerId: string; defenderId: string;
@@ -19,11 +19,15 @@ export interface MatchState {
   startedAt: number;
   winnerId: string | null;
   lastTickAt: number;
+  scoutedProvinces: Record<string,string[]>;
 }
 export type GameActionResult = {ok:true;state:MatchState;message?:string}|{ok:false;error:string};
 
 const unitStats = (type:UnitType, level:number) => {
   if(type==="soldier") return [{cost:1000,hp:15,damage:3},{cost:1500,hp:25,damage:8},{cost:2500,hp:35,damage:15}][level-1];
+  if(type==="scout") return [{cost:1200,hp:12,damage:1}][level-1];
+  if(type==="tank") return [{cost:4000,hp:90,damage:24},{cost:5000,hp:115,damage:34},{cost:6500,hp:145,damage:48}][level-1];
+  if(type==="artillery") return [{cost:3500,hp:35,damage:42},{cost:4500,hp:45,damage:58},{cost:6000,hp:60,damage:75}][level-1];
   if(type==="fighter") return [{cost:3000,hp:50,damage:30},{cost:4000,hp:65,damage:36},{cost:5000,hp:75,damage:45}][level-1];
   return [{cost:4500,hp:100,damage:30},{cost:5000,hp:120,damage:45}][level-1];
 };
@@ -31,7 +35,7 @@ const clone = (s:MatchState):MatchState => ({
   ...s, players:Object.fromEntries(Object.entries(s.players).map(([k,v])=>[k,{...v}])),
   economy:{players:Object.fromEntries(Object.entries(s.economy.players).map(([k,v])=>[k,{...v}])),provinces:Object.fromEntries(Object.entries(s.economy.provinces).map(([k,v])=>[k,{...v,buildings:v.buildings.map(b=>({...b}))}]))},
   units:Object.fromEntries(Object.entries(s.units).map(([k,v])=>[k,{...v,components:(v.components??Array.from({length:Math.max(1,v.count??1)},()=>({type:v.type,level:v.level,hp:v.hp/Math.max(1,v.count??1),maxHp:v.maxHp/Math.max(1,v.count??1),damage:v.damage/Math.max(1,v.count??1)}))).map(component=>({...component}))}])),
-  battles:Object.fromEntries(Object.entries(s.battles).map(([k,v])=>[k,{...v}]))
+  battles:Object.fromEntries(Object.entries(s.battles).map(([k,v])=>[k,{...v}])), scoutedProvinces:Object.fromEntries(Object.entries(s.scoutedProvinces??{}).map(([k,v])=>[k,[...v]]))
 });
 export function createMatch(playerA:{id:string;name:string},playerB:{id:string;name:string},now:number):MatchState {
   const players:MatchState["players"] = {
@@ -39,7 +43,7 @@ export function createMatch(playerA:{id:string;name:string},playerB:{id:string;n
   };
   const owners:Record<string,string>={};
   for(const p of PROVINCES) owners[p.id]=players[Object.keys(players).find(id=>players[id].country===p.country)!].id;
-  return {players,economy:createEconomy([playerA.id,playerB.id],owners),units:{},battles:{},startedAt:now,winnerId:null,lastTickAt:now};
+  return {players,economy:createEconomy([playerA.id,playerB.id],owners),units:{},battles:{},scoutedProvinces:{[playerA.id]:[],[playerB.id]:[]},startedAt:now,winnerId:null,lastTickAt:now};
 }
 export function buildForPlayer(state:MatchState,playerId:string,provinceId:string,type:BuildingType,now:number):GameActionResult {
   const r=buildBuilding(state.economy,playerId,provinceId,type,now);
@@ -52,13 +56,13 @@ export function upgradeForPlayer(state:MatchState,playerId:string,provinceId:str
   const next=clone(state); next.economy=r.state; return {ok:true,state:next};
 }
 export function recruitUnit(state:MatchState,playerId:string,provinceId:string,type:UnitType,now:number,requestedLevel?:number):GameActionResult {
-  if(!["soldier","fighter","helicopter"].includes(type))return {ok:false,error:"UNKNOWN_UNIT_TYPE"};
+  if(!["soldier","scout","tank","artillery","fighter","helicopter"].includes(type))return {ok:false,error:"UNKNOWN_UNIT_TYPE"};
   const province=state.economy.provinces[provinceId];
   if(!province) return {ok:false,error:"PROVINCE_NOT_FOUND"};
   if(province.ownerId!==playerId) return {ok:false,error:"NOT_PROVINCE_OWNER"};
-  const buildingType=type==="soldier"?"barracks":"war_airfield";
+  const buildingType=type==="soldier"||type==="scout"?"barracks":type==="tank"||type==="artillery"?"main_arms_factory":"war_airfield";
   const facility=province.buildings.find(b=>b.type===buildingType);
-  if(!facility) return {ok:false,error:type==="soldier"?"NEED_BARRACKS":"NEED_AIRFIELD"};
+  if(!facility) return {ok:false,error:buildingType==="barracks"?"NEED_BARRACKS":buildingType==="main_arms_factory"?"NEED_MAIN_ARMS_FACTORY":"NEED_AIRFIELD"};
   let level=facility.level;
   if(type==="helicopter") {
     if(facility.level<3) return {ok:false,error:"HELICOPTER_REQUIRES_AIRFIELD_LEVEL_3"};
@@ -67,6 +71,7 @@ export function recruitUnit(state:MatchState,playerId:string,provinceId:string,t
   const stats=unitStats(type,level);
   if(!stats) return {ok:false,error:"INVALID_UNIT_LEVEL"};
   if(type!=="helicopter" && requestedLevel!==undefined && requestedLevel!==facility.level) return {ok:false,error:"UNIT_LEVEL_MATCHES_FACILITY"};
+  if(type==="scout")level=1;
   const next=clone(state);
   if(next.economy.players[playerId].gold<stats.cost) return {ok:false,error:"INSUFFICIENT_GOLD"};
   next.economy.players[playerId].gold-=stats.cost;
@@ -111,9 +116,9 @@ export function moveUnit(state:MatchState,playerId:string,unitId:string,targetPr
   if(!unit) return {ok:false,error:"UNIT_NOT_FOUND"};
   if(unit.ownerId!==playerId) return {ok:false,error:"NOT_UNIT_OWNER"};
   if(!target) return {ok:false,error:"PROVINCE_NOT_FOUND"};
-  if(state.battles[unit.provinceId]) return {ok:false,error:"UNIT_IN_BATTLE"};
+  if(state.battles[unit.provinceId] || unit.retreat) return {ok:false,error:"UNIT_IN_BATTLE"};
   if(!PROVINCE_BY_ID[unit.provinceId].neighbors.includes(targetProvinceId)) return {ok:false,error:"PROVINCES_NOT_CONNECTED"};
-  if(unit.type!=="soldier" && !target.buildings.some(b=>b.type==="war_airfield")) return {ok:false,error:"AIRCRAFT_REQUIRES_DESTINATION_AIRFIELD"};
+  if(["fighter","helicopter"].includes(unit.type) && !target.buildings.some(b=>b.type==="war_airfield")) return {ok:false,error:"AIRCRAFT_REQUIRES_DESTINATION_AIRFIELD"};
   const next=clone(state); const moving=next.units[unitId]; const destinationOwner=target.ownerId;
   const enemyUnits=Object.values(next.units).filter(u=>u.provinceId===targetProvinceId && u.ownerId!==playerId);
   const battle=next.battles[targetProvinceId];
@@ -135,6 +140,35 @@ export function moveUnit(state:MatchState,playerId:string,unitId:string,targetPr
   }
   next.battles[targetProvinceId]={provinceId:targetProvinceId,attackerId:playerId,defenderId:destinationOwner,startedAt:now,round:0};
   return {ok:true,state:next,message:"بدأت المعركة؛ يجري تبادل الضربات تلقائياً."};
+}
+export function retreatUnit(state:MatchState,playerId:string,unitId:string,destinationProvinceId:string,now:number):GameActionResult {
+  const unit=state.units[unitId],destination=state.economy.provinces[destinationProvinceId];
+  if(!unit)return {ok:false,error:"UNIT_NOT_FOUND"};
+  if(unit.ownerId!==playerId)return {ok:false,error:"NOT_UNIT_OWNER"};
+  if(!state.battles[unit.provinceId])return {ok:false,error:"UNIT_NOT_IN_BATTLE"};
+  if(unit.retreat)return {ok:false,error:"UNIT_ALREADY_RETREATING"};
+  if(!destination)return {ok:false,error:"PROVINCE_NOT_FOUND"};
+  if(destination.ownerId!==playerId)return {ok:false,error:"RETREAT_DESTINATION_NOT_FRIENDLY"};
+  const next=clone(state),moving=next.units[unitId];
+  for(const component of moving.components)component.hp=Math.max(1,component.hp*0.7);
+  moving.hp=moving.components.reduce((n,c)=>n+c.hp,0);
+  moving.retreat={destinationProvinceId,endsAt:now+5000};
+  moving.damagePenaltyUntil=now+60000;
+  return {ok:true,state:next,message:"بدأ انسحاب الوحدة؛ ستبقى معرضة للنيران لمدة 5 ثوانٍ قبل وصولها."};
+}
+export function scoutProvince(state:MatchState,playerId:string,unitId:string,targetProvinceId:string):GameActionResult {
+  const unit=state.units[unitId],target=state.economy.provinces[targetProvinceId];
+  if(!unit)return {ok:false,error:"UNIT_NOT_FOUND"};
+  if(unit.ownerId!==playerId)return {ok:false,error:"NOT_UNIT_OWNER"};
+  if(unit.type!=="scout")return {ok:false,error:"SCOUT_UNIT_REQUIRED"};
+  if(!target)return {ok:false,error:"PROVINCE_NOT_FOUND"};
+  const origin=PROVINCE_BY_ID[unit.provinceId];
+  const inRange=origin.neighbors.includes(targetProvinceId)||origin.neighbors.some(id=>PROVINCE_BY_ID[id]?.neighbors.includes(targetProvinceId));
+  if(!inRange)return {ok:false,error:"SCOUT_TARGET_OUT_OF_RANGE"};
+  const next=clone(state),known=next.scoutedProvinces[playerId]??[];
+  if(!known.includes(targetProvinceId))known.push(targetProvinceId);
+  next.scoutedProvinces[playerId]=known;
+  return {ok:true,state:next,message:"اكتمل الاستطلاع؛ كُشفت معلومات المحافظة."};
 }
 function applyDamage(units:MilitaryUnit[],damage:number):MilitaryUnit[] {
   let remaining=damage;
@@ -170,14 +204,15 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
     }
   }
   // One simultaneous exchange every five seconds; hospital healing continues during combat.
+  for(const unit of Object.values(next.units)){if(unit.retreat&&now>=unit.retreat.endsAt){unit.provinceId=unit.retreat.destinationProvinceId;delete unit.retreat;}}
   for(const [provinceId,battle] of Object.entries(next.battles)){
     if(now-(battle.startedAt+battle.round*5000)<5000)continue;
     const attackers=Object.values(next.units).filter(u=>u.provinceId===provinceId&&u.ownerId===battle.attackerId);
     const defenders=Object.values(next.units).filter(u=>u.provinceId===provinceId&&u.ownerId===battle.defenderId);
     if(!attackers.length){delete next.battles[provinceId];continue;}
     if(!defenders.length){next.economy.provinces[provinceId].ownerId=battle.attackerId;delete next.battles[provinceId];continue;}
-    const attackDamage=attackers.reduce((sum,u)=>sum+u.damage,0);
-    const defenseDamage=defenders.reduce((sum,u)=>sum+u.damage,0);
+    const attackDamage=attackers.reduce((sum,u)=>sum+(u.retreat?0:u.damage*(u.damagePenaltyUntil&&now<u.damagePenaltyUntil?0.8:1)),0);
+    const defenseDamage=defenders.reduce((sum,u)=>sum+(u.retreat?0:u.damage*(u.damagePenaltyUntil&&now<u.damagePenaltyUntil?0.8:1)),0);
     const aliveDefenders=applyDamage(defenders,attackDamage);
     const aliveAttackers=applyDamage(attackers,defenseDamage);
     for(const u of defenders)if(u.hp<=0)delete next.units[u.id];
@@ -190,10 +225,11 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
   return {ok:true,state:next};
 }
 export function publicMatch(state:MatchState,viewerId:string) {
+  const known=new Set(state.scoutedProvinces?.[viewerId]??[]);
   return {
     players:Object.values(state.players).map(p=>({id:p.id,name:p.name,country:p.country})),
-    provinces:Object.values(state.economy.provinces).map(p=>({id:p.id,name:PROVINCE_BY_ID[p.id].name,country:PROVINCE_BY_ID[p.id].country,ownerId:p.ownerId,buildings:p.ownerId===viewerId?p.buildings:[],intelKnown:p.ownerId===viewerId})),
-    units:Object.values(state.units).filter(u=>u.ownerId===viewerId||!!state.battles[u.provinceId]),
+    provinces:Object.values(state.economy.provinces).map(p=>({id:p.id,name:PROVINCE_BY_ID[p.id].name,country:PROVINCE_BY_ID[p.id].country,ownerId:p.ownerId,buildings:p.ownerId===viewerId||known.has(p.id)?p.buildings:[],intelKnown:p.ownerId===viewerId||known.has(p.id)})),
+    units:Object.values(state.units).filter(u=>u.ownerId===viewerId||!!state.battles[u.provinceId]||known.has(u.provinceId)),
     battles:Object.values(state.battles),
     me:{...state.economy.players[viewerId],country:state.players[viewerId]?.country,capitalProvinceId:state.players[viewerId]?CAPITAL_PROVINCE[state.players[viewerId].country]:undefined},
     winnerId:state.winnerId,startedAt:state.startedAt
