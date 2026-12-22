@@ -1,4 +1,4 @@
-import { buildBuilding, createEconomy, processGoldProduction, upgradeBuilding, type BuildingType, type EconomyState } from "./economy";
+import { buildBuilding, createEconomy, processGoldProduction, upgradeBuilding, repairBuilding, demolishBuilding, type BuildingType, type EconomyState } from "./economy";
 import { PROVINCES, PROVINCE_BY_ID, CAPITAL_PROVINCE, type Country } from "./map";
 
 export type UnitType = "soldier" | "scout" | "tank" | "artillery" | "fighter" | "helicopter";
@@ -39,7 +39,7 @@ const unitStats = (type:UnitType, level:number) => {
 };
 const clone = (s:MatchState):MatchState => ({
   ...s, players:Object.fromEntries(Object.entries(s.players).map(([k,v])=>[k,{...v}])),
-  economy:{players:Object.fromEntries(Object.entries(s.economy.players).map(([k,v])=>[k,{...v}])),provinces:Object.fromEntries(Object.entries(s.economy.provinces).map(([k,v])=>[k,{...v,buildings:v.buildings.map(b=>({...b}))}]))},
+  economy:{players:Object.fromEntries(Object.entries(s.economy.players).map(([k,v])=>[k,{...v}])),provinces:Object.fromEntries(Object.entries(s.economy.provinces).map(([k,v])=>[k,{...v,buildings:v.buildings.map(b=>({...b,maxHp:b.maxHp??100,hp:b.hp??b.maxHp??100}))}]))},
   units:Object.fromEntries(Object.entries(s.units).map(([k,v])=>[k,{...v,components:(v.components??Array.from({length:Math.max(1,v.count??1)},()=>({type:v.type,level:v.level,hp:v.hp/Math.max(1,v.count??1),maxHp:v.maxHp/Math.max(1,v.count??1),damage:v.damage/Math.max(1,v.count??1)}))).map(component=>({...component}))}])),
   battles:Object.fromEntries(Object.entries(s.battles).map(([k,v])=>[k,{...v}])), scoutedProvinces:Object.fromEntries(Object.entries(s.scoutedProvinces??{}).map(([k,v])=>[k,[...v]])), weather:s.weather??"sunny", nextWeatherChangeAt:s.nextWeatherChangeAt??s.lastTickAt+WEATHER_INTERVAL
 });
@@ -60,6 +60,18 @@ export function upgradeForPlayer(state:MatchState,playerId:string,provinceId:str
   const r=upgradeBuilding(state.economy,playerId,provinceId,buildingId,now);
   if(!r.ok) return {ok:false,error:r.error};
   const next=clone(state); next.economy=r.state; return {ok:true,state:next};
+}
+export function repairForPlayer(state:MatchState,playerId:string,provinceId:string,buildingId:string):GameActionResult {
+  const result=repairBuilding(state.economy,playerId,provinceId,buildingId);
+  if(!result.ok)return {ok:false,error:result.error};
+  const next=clone(state);next.economy=result.state;
+  return {ok:true,state:next,message:"تم إصلاح المبنى بالكامل مقابل 1000 عملة."};
+}
+export function demolishForPlayer(state:MatchState,playerId:string,provinceId:string,buildingId:string):GameActionResult {
+  const result=demolishBuilding(state.economy,playerId,provinceId,buildingId);
+  if(!result.ok)return {ok:false,error:result.error};
+  const next=clone(state);next.economy=result.state;
+  return {ok:true,state:next,message:"تم هدم المبنى وإضافة 500 عملة إلى رصيدك."};
 }
 export function recruitUnit(state:MatchState,playerId:string,provinceId:string,type:UnitType,now:number,requestedLevel?:number):GameActionResult {
   if(!["soldier","scout","tank","artillery","fighter","helicopter"].includes(type))return {ok:false,error:"UNKNOWN_UNIT_TYPE"};
@@ -241,6 +253,19 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
     },0);
     const attackDamage=calculateDamage(attackers,defenders);
     const defenseDamage=calculateDamage(defenders,attackers);
+    // Attackers also damage one enemy structure each combat round. Destroyed buildings yield 500 gold.
+    const targetProvince=next.economy.provinces[provinceId];
+    const targetBuilding=targetProvince?.buildings[0];
+    const structureDamage=Math.max(1,Math.ceil(attackers.filter(unit=>!unit.retreat).reduce((sum,unit)=>sum+unit.damage,0)*0.1));
+    if(targetBuilding&&targetProvince.ownerId===battle.defenderId){
+      targetBuilding.maxHp=targetBuilding.maxHp??100;
+      targetBuilding.hp=targetBuilding.hp??targetBuilding.maxHp;
+      targetBuilding.hp=Math.max(0,targetBuilding.hp-structureDamage);
+      if(targetBuilding.hp<=0){
+        targetProvince.buildings.shift();
+        next.economy.players[battle.attackerId].gold+=500;
+      }
+    }
     const aliveDefenders=applyDamage(defenders,attackDamage);
     const aliveAttackers=applyDamage(attackers,defenseDamage);
     for(const u of defenders)if(u.hp<=0)delete next.units[u.id];
