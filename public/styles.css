@@ -12,3 +12,22 @@
 @media(max-width:520px){.game-view{padding:10px}.game-head{align-items:flex-start;flex-direction:column}.command-panel{display:block}.province-label{font-size:16px}#warMap{min-height:220px}}
 
 .battalion-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.battalion-actions button{font:inherit}
+
+/* Cleaner regional command map and live weather */
+.head-status{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.weather-chip{border:1px solid #52684b;background:#202f25;color:#e5d9b7;padding:9px 12px;border-radius:5px;font-size:12px;white-space:nowrap}
+.map-panel{background:linear-gradient(145deg,#172820,#101b17)}
+#warMap{min-height:360px;background:radial-gradient(ellipse at 52% 48%,#405b4055 0%,#203629 54%,#111c17 100%)}
+.country-shape{stroke-width:3;stroke-linejoin:round;opacity:.86}
+.syria-shape{fill:#38533c;stroke:#71866a}
+.iraq-shape{fill:#344b3b;stroke:#71866a}
+.country-label{font-family:Tahoma,sans-serif;font-size:34px;font-weight:700;fill:#d9e2ce;opacity:.16;text-anchor:middle;pointer-events:none}
+.map-edge{stroke:#c1cdb1;stroke-opacity:.24;stroke-width:1.5;stroke-dasharray:3 5}
+.province-node circle:first-child{filter:drop-shadow(0 2px 3px #0008)}
+.node-own{fill:#8cae70;stroke:#d1e1a8;stroke-width:2}
+.node-enemy{fill:#a66e61;stroke:#e0aa97;stroke-width:2}
+.province-label{font-size:14px;stroke-width:4.5px;fill:#f3f0e4}
+.province-node.selected circle:first-child{stroke:#f4d27e;stroke-width:4}
+.map-foot{line-height:1.7}
+@media(max-width:850px){.head-status{width:100%;justify-content:space-between}.weather-chip{font-size:11px;padding:8px}.resources{flex:1;justify-content:space-between}#warMap{min-height:300px}}
+@media(max-width:520px){#warMap{min-height:240px}.province-label{font-size:15px}.country-label{font-size:29px}}
