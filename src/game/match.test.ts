@@ -149,3 +149,32 @@ test("retreat reduces health, locks the unit for five seconds and applies tempor
   assert.equal(tick.state.units[unit.id].provinceId,"damascus");
   assert.equal(tick.state.units[unit.id].retreat,undefined);
 });
+
+
+test("main arms factory upgrades unlock stronger tanks and artillery",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);m=wealthy(m,"p1",30000);
+  const factory=buildForPlayer(m,"p1","damascus","main_arms_factory",0);assert.equal(factory.ok,true);if(!factory.ok)return;m=factory.state;
+  const building=m.economy.provinces.damascus.buildings.find(b=>b.type==="main_arms_factory")!;
+  const upgrade=upgradeForPlayer(m,"p1","damascus",building.id,1000);assert.equal(upgrade.ok,true);if(!upgrade.ok)return;m=upgrade.state;
+  const tank=recruitUnit(m,"p1","damascus","tank",2000);assert.equal(tank.ok,true);if(!tank.ok)return;m=tank.state;
+  const unit=Object.values(m.units)[0];assert.equal(unit.level,2);assert.equal(unit.maxHp,115);assert.equal(unit.damage,34);
+});
+
+test("weather is public, changes over time and restricts aircraft in severe storms",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
+  assert.equal(publicMatch(m,"p1").weather,"sunny");
+  m.weather="storm";m.nextWeatherChangeAt=999999;
+  const view=publicMatch(m,"p1");assert.equal(view.weather,"storm");
+  const b=buildForPlayer(m,"p1","damascus","war_airfield",0);assert.equal(b.ok,true);if(!b.ok)return;m=b.state;
+  const air=recruitUnit(m,"p1","damascus","fighter",0);assert.equal(air.ok,true);if(!air.ok)return;m=air.state;
+  const moved=moveUnit(m,"p1",Object.values(m.units)[0].id,"homs",1000);
+  assert.equal(moved.ok,false);if(!moved.ok)assert.equal(moved.error,"AIRCRAFT_GROUNDED_BY_STORM");
+});
+
+test("weather changes automatically after its three-minute interval",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
+  m.nextWeatherChangeAt=1;
+  const tick=processGameTick(m,180001);assert.equal(tick.ok,true);if(!tick.ok)return;
+  assert.notEqual(tick.state.weather,"sunny");
+  assert.equal(tick.state.nextWeatherChangeAt,180001);
+});
