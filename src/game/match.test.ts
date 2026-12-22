@@ -248,6 +248,6 @@ test("movement takes time based on unit class and resolves capture only on arriv
   const r=recruitUnit(m,"p1","damascus","soldier",0);assert.equal(r.ok,true);if(!r.ok)return;m=r.state;
   const unit=Object.values(m.units)[0];const move=moveUnit(m,"p1",unit.id,"homs",1000);assert.equal(move.ok,true);if(!move.ok)return;m=move.state;
   assert.equal(m.units[unit.id].provinceId,"damascus");assert.equal(m.units[unit.id].moving?.arrivesAt,7000);
-  const early=processGameTick(m,6999);assert.equal(early.ok,true);if(!early.ok)return;assert.equal(early.state.economy.provinces.homs.ownerId,"p1");
+  const early=processGameTick(m,6999);assert.equal(early.ok,true);if(!early.ok)return;assert.equal(early.state.economy.provinces.homs.ownerId,"p2");
   const arrival=processGameTick(early.state,7000);assert.equal(arrival.ok,true);if(!arrival.ok)return;assert.equal(arrival.state.units[unit.id].provinceId,"homs");assert.equal(arrival.state.units[unit.id].moving,undefined);
 });
