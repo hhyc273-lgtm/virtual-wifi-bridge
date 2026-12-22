@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMatch, buildForPlayer, upgradeForPlayer, recruitUnit, moveUnit, processGameTick, mergeUnits, splitUnit, publicMatch } from "./match";
+import { createMatch, buildForPlayer, upgradeForPlayer, recruitUnit, moveUnit, processGameTick, mergeUnits, splitUnit, publicMatch, retreatUnit, scoutProvince } from "./match";
 
 function wealthy(state:any,playerId:string,gold:number){
   return {...state,economy:{...state.economy,players:{...state.economy.players,[playerId]:{...state.economy.players[playerId],gold}}}};
@@ -105,4 +105,47 @@ test("friendly reinforcements can enter a province already under attack",()=>{
   const move=moveUnit(m,"p1",reinforcement.id,"deir_ezzor",1500);assert.equal(move.ok,true);if(!move.ok)return;m=move.state;
   assert.equal(Object.values(m.units).filter(u=>u.ownerId==="p1"&&u.provinceId==="deir_ezzor").length,2);
   assert.equal(m.battles.deir_ezzor?.defenderId,"p1");
+});
+
+
+test("scout reveals enemy province buildings and units within two-province range",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
+  m=wealthy(m,"p1",8000);m=wealthy(m,"p2",5000);
+  const barracks=buildForPlayer(m,"p1","raqqa","barracks",0);assert.equal(barracks.ok,true);if(!barracks.ok)return;m=barracks.state;
+  const enemyBarracks=buildForPlayer(m,"p2","anbar","barracks",0);assert.equal(enemyBarracks.ok,true);if(!enemyBarracks.ok)return;m=enemyBarracks.state;
+  const enemy=recruitUnit(m,"p2","anbar","soldier",0);assert.equal(enemy.ok,true);if(!enemy.ok)return;m=enemy.state;
+  const scout=recruitUnit(m,"p1","raqqa","scout",0);assert.equal(scout.ok,true);if(!scout.ok)return;m=scout.state;
+  const scoutUnit=Object.values(m.units).find(u=>u.type==="scout")!;
+  assert.equal(publicMatch(m,"p1").provinces.find(p=>p.id==="anbar")?.intelKnown,false);
+  const result=scoutProvince(m,"p1",scoutUnit.id,"anbar");assert.equal(result.ok,true);if(!result.ok)return;
+  const view=publicMatch(result.state,"p1");
+  assert.equal(view.provinces.find(p=>p.id==="anbar")?.intelKnown,true);
+  assert.equal(view.provinces.find(p=>p.id==="anbar")?.buildings.length,1);
+  assert.equal(view.units.some(u=>u.ownerId==="p2"&&u.provinceId==="anbar"),true);
+});
+
+test("main arms factory unlocks tanks and artillery but not without the factory",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);m=wealthy(m,"p1",20000);
+  const denied=recruitUnit(m,"p1","damascus","tank",0);assert.equal(denied.ok,false);if(!denied.ok)assert.equal(denied.error,"NEED_MAIN_ARMS_FACTORY");
+  const factory=buildForPlayer(m,"p1","damascus","main_arms_factory",0);assert.equal(factory.ok,true);if(!factory.ok)return;m=factory.state;
+  const tank=recruitUnit(m,"p1","damascus","tank",1000);assert.equal(tank.ok,true);if(!tank.ok)return;m=tank.state;
+  const artillery=recruitUnit(m,"p1","damascus","artillery",2000);assert.equal(artillery.ok,true);if(!artillery.ok)return;m=artillery.state;
+  assert.deepEqual(Object.values(m.units).map(u=>u.type).sort(),["artillery","tank"]);
+  assert.equal(Object.values(m.units).find(u=>u.type==="tank")?.hp,90);
+});
+
+test("retreat reduces health, locks the unit for five seconds and applies temporary damage penalty",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);m=wealthy(m,"p1",5000);
+  const barracks=buildForPlayer(m,"p1","deir_ezzor","barracks",0);assert.equal(barracks.ok,true);if(!barracks.ok)return;m=barracks.state;
+  const recruited=recruitUnit(m,"p1","deir_ezzor","soldier",0);assert.equal(recruited.ok,true);if(!recruited.ok)return;m=recruited.state;
+  const unit=Object.values(m.units)[0];
+  m.units.enemy={id:"enemy",ownerId:"p2",provinceId:"deir_ezzor",type:"soldier",level:1,count:1,hp:15,maxHp:15,damage:3,components:[{type:"soldier",level:1,hp:15,maxHp:15,damage:3}],createdAt:0};
+  m.battles.deir_ezzor={provinceId:"deir_ezzor",attackerId:"p2",defenderId:"p1",startedAt:0,round:0};
+  const result=retreatUnit(m,"p1",unit.id,"damascus",1000);assert.equal(result.ok,true);if(!result.ok)return;
+  assert.equal(result.state.units[unit.id].hp,10.5);
+  assert.equal(result.state.units[unit.id].retreat?.endsAt,6000);
+  assert.equal(result.state.units[unit.id].damagePenaltyUntil,61000);
+  const tick=processGameTick(result.state,6000);assert.equal(tick.ok,true);if(!tick.ok)return;
+  assert.equal(tick.state.units[unit.id].provinceId,"damascus");
+  assert.equal(tick.state.units[unit.id].retreat,undefined);
 });
