@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   buildBuilding,
   createEconomy,
+  demolishBuilding,
   processGoldProduction,
+  repairBuilding,
   upgradeBuilding
 } from "./economy";
 import type { EconomyState } from "./economy";
@@ -84,4 +86,30 @@ test("province building capacity is eight", () => {
   }
   const ninth = buildBuilding(state, "p1", "north", "barracks", 9);
   assert.deepEqual(ninth, { ok: false, error: "PROVINCE_SLOTS_FULL" });
+});
+
+
+test("damaged buildings can be fully repaired for exactly 1000 gold",()=>{
+  const base=makeState();
+  const built=buildBuilding({...base,players:{...base.players,p1:{id:"p1",gold:3000}}},"p1","north","barracks",0);
+  assert.equal(built.ok,true);if(!built.ok)return;
+  const buildingId=built.state.provinces.north.buildings[0].id;
+  const damaged={...built.state,players:{...built.state.players,p1:{id:"p1",gold:1500}},provinces:{...built.state.provinces,north:{...built.state.provinces.north,buildings:[{...built.state.provinces.north.buildings[0],hp:35}]}}};
+  const repaired=repairBuilding(damaged,"p1","north",buildingId);
+  assert.equal(repaired.ok,true);if(!repaired.ok)return;
+  assert.equal(repaired.state.players.p1.gold,500);
+  assert.equal(repaired.state.provinces.north.buildings[0].hp,100);
+  assert.equal(repairBuilding(repaired.state,"p1","north",buildingId).ok,false);
+});
+
+test("demolishing an owned building removes it and refunds exactly 500 gold",()=>{
+  const base={...makeState(),players:{p1:{id:"p1",gold:3000},p2:{id:"p2",gold:1500}}};
+  const built=buildBuilding(base,"p1","north","barracks",0);
+  assert.equal(built.ok,true);if(!built.ok)return;
+  const buildingId=built.state.provinces.north.buildings[0].id;
+  const demolished=demolishBuilding(built.state,"p1","north",buildingId);
+  assert.equal(demolished.ok,true);if(!demolished.ok)return;
+  assert.equal(demolished.state.players.p1.gold,1500);
+  assert.equal(demolished.state.provinces.north.buildings.length,0);
+  assert.deepEqual(demolishBuilding(built.state,"p2","north",buildingId),{ok:false,error:"NOT_PROVINCE_OWNER"});
 });
