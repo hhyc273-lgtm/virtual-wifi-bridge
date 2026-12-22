@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { createMatch, buildForPlayer, upgradeForPlayer, recruitUnit, moveUnit, processGameTick, publicMatch, mergeUnits, splitUnit, retreatUnit, scoutProvince, renameBattalion, type MatchState, type UnitType } from "./game/match";
+import { createMatch, buildForPlayer, upgradeForPlayer, repairForPlayer, demolishForPlayer, recruitUnit, moveUnit, processGameTick, publicMatch, mergeUnits, splitUnit, retreatUnit, scoutProvince, renameBattalion, type MatchState, type UnitType } from "./game/match";
 import type { BuildingType } from "./game/economy";
 
 interface RoomEnv {}
@@ -79,6 +79,7 @@ export class Room extends DurableObject<RoomEnv> {
     if(!playerId)return;
     if(data.type==="build"&&(!data.provinceId||!data.buildingType))return this.sendError(socket,"بيانات البناء ناقصة.");
     if(data.type==="upgrade"&&(!data.provinceId||!data.buildingId))return this.sendError(socket,"بيانات الترقية ناقصة.");
+    if((data.type==="repair"||data.type==="demolish")&&(!data.provinceId||!data.buildingId))return this.sendError(socket,"حدد المحافظة والمبنى.");
     if(data.type==="recruit"&&(!data.provinceId||!data.unitType))return this.sendError(socket,"بيانات التجنيد ناقصة.");
     if(data.type==="move"&&(!data.unitId||!data.targetProvinceId))return this.sendError(socket,"بيانات الحركة ناقصة.");
     if(data.type==="merge"&&!data.unitIds)return this.sendError(socket,"حدد الوحدات المراد دمجها.");
@@ -101,6 +102,8 @@ export class Room extends DurableObject<RoomEnv> {
       switch(data.type){
         case "build": action=buildForPlayer(match,playerId,data.provinceId!,data.buildingType!,now);break;
         case "upgrade": action=upgradeForPlayer(match,playerId,data.provinceId!,data.buildingId!,now);break;
+         case "repair": action=repairForPlayer(match,playerId,data.provinceId!,data.buildingId!);break;
+         case "demolish": action=demolishForPlayer(match,playerId,data.provinceId!,data.buildingId!);break;
         case "recruit": action=recruitUnit(match,playerId,data.provinceId!,data.unitType!,now,data.level);break;
         case "move": action=moveUnit(match,playerId,data.unitId!,data.targetProvinceId!,now);break;
         case "merge": action=mergeUnits(match,playerId,data.unitIds!,now);break;
@@ -155,7 +158,7 @@ export class Room extends DurableObject<RoomEnv> {
   private errorText(error:string){
     const messages:Record<string,string>={
       PLAYER_NOT_FOUND:"اللاعب غير موجود.",INVALID_BATTALION_NAME:"اسم الكتيبة يجب أن يكون بين حرفين و24 حرفاً.",NEED_MAIN_ARMS_FACTORY:"تحتاج إلى مصنع أسلحة رئيسي لتجنيد هذه الوحدة.",UNIT_NOT_IN_BATTLE:"لا يمكن الانسحاب إلا من معركة جارية.",ONLY_DEFENDER_CAN_RETREAT:"الانسحاب متاح للمدافع فقط.",UNIT_ALREADY_RETREATING:"الوحدة تنسحب بالفعل.",RETREAT_DESTINATION_NOT_FRIENDLY:"يجب اختيار محافظة تملكها للانسحاب.",RETREAT_DESTINATION_MUST_DIFFER:"اختر محافظة أخرى غير المحافظة الحالية.",SCOUT_UNIT_REQUIRED:"الاستطلاع يتطلب وحدة استطلاع.",SCOUT_TARGET_OUT_OF_RANGE:"المحافظة خارج مدى الاستطلاع (محافظتان).",PROVINCE_NOT_FOUND:"المحافظة غير موجودة.",NOT_PROVINCE_OWNER:"لا تملك هذه المحافظة.",
-      BUILDING_NOT_FOUND:"المبنى غير موجود.",UNKNOWN_BUILDING:"نوع المبنى غير معروف.",INSUFFICIENT_GOLD:"الذهب غير كافٍ.",
+      BUILDING_NOT_FOUND:"المبنى غير موجود.",BUILDING_NOT_DAMAGED:"المبنى سليم ولا يحتاج إلى إصلاح.",UNKNOWN_BUILDING:"نوع المبنى غير معروف.",INSUFFICIENT_GOLD:"الذهب غير كافٍ.",
       PROVINCE_SLOTS_FULL:"اكتملت خانات البناء في المحافظة.",HOSPITAL_ALREADY_EXISTS:"يوجد مستشفى بالفعل في هذه المحافظة.",
       MAX_LEVEL_REACHED:"وصل المبنى إلى المستوى الأقصى.",BUILDING_NOT_UPGRADEABLE:"هذا المبنى غير قابل للترقية.",
       INVALID_TIME:"توقيت العملية غير صالح.",UNKNOWN_UNIT_TYPE:"نوع الوحدة غير معروف.",TOO_MANY_UNITS_TO_MERGE:"عدد الوحدات المحدد كبير جداً للدمج دفعة واحدة.",NEED_BARRACKS:"تحتاج إلى ثكنة لتجنيد الجنود.",NEED_AIRFIELD:"تحتاج إلى مطار حربي.",
