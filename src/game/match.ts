@@ -260,7 +260,7 @@ export function processGameTick(state:MatchState,now:number):GameActionResult {
         const battle=next.battles[destinationId];
         unit.provinceId=destinationId;
         if(battle){
-          if(battle.attackerId!==unit.ownerId&&battle.defenderId!==unit.ownerId)unit.provinceId=unit.moving?.destinationProvinceId??unit.provinceId;
+          // The arriving unit joins the existing battle; never replace its original sides.
         }else if(!enemyUnits.length&&destination.ownerId!==unit.ownerId){
           destination.ownerId=unit.ownerId;
         }else if(enemyUnits.length){
