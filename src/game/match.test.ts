@@ -218,3 +218,14 @@ test("unit classes have distinct combat matchups: tanks beat infantry and fighte
   assert.ok(tankTick.state.units.infantry.hp<100-24);
   assert.ok(airTick.state.units.helicopter.hp<100-30);
 });
+
+
+test("battalion names can be set by their owner and reject invalid lengths",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
+  m=wealthy(m,"p1",5000);
+  const b=buildForPlayer(m,"p1","damascus","barracks",0);assert.equal(b.ok,true);if(!b.ok)return;m=b.state;
+  const r=recruitUnit(m,"p1","damascus","soldier",0);assert.equal(r.ok,true);if(!r.ok)return;m=r.state;
+  const unit=Object.values(m.units)[0];
+  const renamed=renameBattalion(m,"p1",unit.id,"حرس العاصمة");assert.equal(renamed.ok,true);if(renamed.ok)assert.equal(renamed.state.units[unit.id].name,"حرس العاصمة");
+  const invalid=renameBattalion(m,"p1",unit.id,"x");assert.equal(invalid.ok,false);
+});
