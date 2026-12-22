@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { createMatch, buildForPlayer, upgradeForPlayer, recruitUnit, moveUnit, processGameTick, publicMatch, mergeUnits, splitUnit, type MatchState, type UnitType } from "./game/match";
+import { createMatch, buildForPlayer, upgradeForPlayer, recruitUnit, moveUnit, processGameTick, publicMatch, mergeUnits, splitUnit, retreatUnit, scoutProvince, type MatchState, type UnitType } from "./game/match";
 import type { BuildingType } from "./game/economy";
 
 interface RoomEnv {}
@@ -72,7 +72,7 @@ export class Room extends DurableObject<RoomEnv> {
 
   async webSocketMessage(socket:WebSocket,message:string|ArrayBuffer):Promise<void>{
     if(typeof message!=="string")return;
-    let data:{type?:string;provinceId?:string;buildingId?:string;buildingType?:BuildingType;unitType?:UnitType;unitId?:string;targetProvinceId?:string;level?:number;unitIds?:string[]};
+    let data:{type?:string;provinceId?:string;buildingId?:string;buildingType?:BuildingType;unitType?:UnitType;unitId?:string;targetProvinceId?:string;level?:number;unitIds?:string[];destinationProvinceId?:string};
     try{data=JSON.parse(message);}catch{return;}
     if(data.type==="ping"){socket.send(JSON.stringify({type:"pong",at:Date.now()}));return;}
     const playerId=this.ctx.getTags(socket)[0];
@@ -83,6 +83,8 @@ export class Room extends DurableObject<RoomEnv> {
     if(data.type==="move"&&(!data.unitId||!data.targetProvinceId))return this.sendError(socket,"بيانات الحركة ناقصة.");
     if(data.type==="merge"&&!data.unitIds)return this.sendError(socket,"حدد الوحدات المراد دمجها.");
     if(data.type==="split"&&!data.unitId)return this.sendError(socket,"حدد الكتيبة المراد تقسيمها.");
+    if(data.type==="retreat"&&(!data.unitId||!data.destinationProvinceId))return this.sendError(socket,"حدد الوحدة ومحافظة الانسحاب.");
+    if(data.type==="scout"&&(!data.unitId||!data.targetProvinceId))return this.sendError(socket,"حدد وحدة الاستطلاع والمحافظة المستهدفة.");
     const now=Date.now();
     const outcome=await this.ctx.storage.transaction(async txn=>{
       const room=await txn.get<RoomData>("room");
@@ -102,6 +104,8 @@ export class Room extends DurableObject<RoomEnv> {
         case "move": action=moveUnit(match,playerId,data.unitId!,data.targetProvinceId!,now);break;
         case "merge": action=mergeUnits(match,playerId,data.unitIds!,now);break;
         case "split": action=splitUnit(match,playerId,data.unitId!,now);break;
+        case "retreat": action=retreatUnit(match,playerId,data.unitId!,data.destinationProvinceId!,now);break;
+        case "scout": action=scoutProvince(match,playerId,data.unitId!,data.targetProvinceId!);break;
         default: await txn.put("match",match);return {error:"الأمر غير معروف."};
       }
       if(!action.ok){await txn.put("match",match);return {error:this.errorText(action.error)};}
@@ -148,7 +152,7 @@ export class Room extends DurableObject<RoomEnv> {
   private sendError(socket:WebSocket,message:string){try{socket.send(JSON.stringify({type:"command_error",message}));}catch{}}
   private errorText(error:string){
     const messages:Record<string,string>={
-      PLAYER_NOT_FOUND:"اللاعب غير موجود.",PROVINCE_NOT_FOUND:"المحافظة غير موجودة.",NOT_PROVINCE_OWNER:"لا تملك هذه المحافظة.",
+      PLAYER_NOT_FOUND:"اللاعب غير موجود.",NEED_MAIN_ARMS_FACTORY:"تحتاج إلى مصنع أسلحة رئيسي لتجنيد هذه الوحدة.",UNIT_NOT_IN_BATTLE:"لا يمكن الانسحاب إلا من معركة جارية.",UNIT_ALREADY_RETREATING:"الوحدة تنسحب بالفعل.",RETREAT_DESTINATION_NOT_FRIENDLY:"يجب اختيار محافظة تملكها للانسحاب.",SCOUT_UNIT_REQUIRED:"الاستطلاع يتطلب وحدة استطلاع.",SCOUT_TARGET_OUT_OF_RANGE:"المحافظة خارج مدى الاستطلاع (محافظتان).",PROVINCE_NOT_FOUND:"المحافظة غير موجودة.",NOT_PROVINCE_OWNER:"لا تملك هذه المحافظة.",
       BUILDING_NOT_FOUND:"المبنى غير موجود.",UNKNOWN_BUILDING:"نوع المبنى غير معروف.",INSUFFICIENT_GOLD:"الذهب غير كافٍ.",
       PROVINCE_SLOTS_FULL:"اكتملت خانات البناء في المحافظة.",HOSPITAL_ALREADY_EXISTS:"يوجد مستشفى بالفعل في هذه المحافظة.",
       MAX_LEVEL_REACHED:"وصل المبنى إلى المستوى الأقصى.",BUILDING_NOT_UPGRADEABLE:"هذا المبنى غير قابل للترقية.",
