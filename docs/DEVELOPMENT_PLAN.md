@@ -50,7 +50,7 @@
 - [x] إعداد Capacitor وPWA.
 - [x] إعداد Workflow لبناء APK.
 - [x] نشر أحدث حزمة Worker على Cloudflare (22 ديسمبر 2026).
-- [ ] نجاح بناء APK Debug ورفع Artifact.
+- [x] نجاح بناء APK Debug ورفع Artifact (22 ديسمبر 2026).
 - [ ] اختبار APK على هاتف Android.
 - [ ] توقيع Release قبل التوزيع العام.
 
