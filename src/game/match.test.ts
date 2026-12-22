@@ -111,6 +111,20 @@ test("friendly reinforcements can enter a province already under attack",()=>{
 });
 
 
+test("attacking forces damage enemy buildings during active combat",()=>{
+  let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
+  m=wealthy(m,"p1",10000);m=wealthy(m,"p2",10000);
+  const own=buildForPlayer(m,"p1","deir_ezzor","barracks",0);assert.equal(own.ok,true);if(!own.ok)return;m=own.state;
+  const enemy=buildForPlayer(m,"p2","anbar","barracks",0);assert.equal(enemy.ok,true);if(!enemy.ok)return;m=enemy.state;
+  const a=recruitUnit(m,"p1","deir_ezzor","soldier",0);assert.equal(a.ok,true);if(!a.ok)return;m=a.state;
+  const d=recruitUnit(m,"p2","anbar","soldier",0);assert.equal(d.ok,true);if(!d.ok)return;m=d.state;
+  const attacker=Object.values(m.units).find(u=>u.ownerId==="p1")!;
+  const move=moveUnit(m,"p1",attacker.id,"anbar",1000);assert.equal(move.ok,true);if(!move.ok)return;m=move.state;
+  const arrived=processGameTick(m,7000);assert.equal(arrived.ok,true);if(!arrived.ok)return;m=arrived.state;
+  const round=processGameTick(m,12000);assert.equal(round.ok,true);if(!round.ok)return;m=round.state;
+  assert.equal(m.economy.provinces.anbar.buildings[0].hp,99);
+});
+
 test("scout reveals enemy province buildings and units within two-province range",()=>{
   let m=createMatch({id:"p1",name:"الأول"},{id:"p2",name:"الثاني"},0);
   m=wealthy(m,"p1",8000);m=wealthy(m,"p2",5000);
